@@ -60,8 +60,8 @@ per cast.
   casts, buffs and downed/up changes it counts. It never includes positions.
 - `squad` (basic): who is in your squad, their names, and who is downed right now, so a window
   opened mid-fight knows who is down.
-- `fight` (basic): when the current fight started, so **Fight** view is right even if the window
-  was closed when the fight began.
+- `fight` (basic): when the current or last fight started and ended, so **Fight** view is right even if the window
+  was closed during it.
 
 Nothing goes over the network. The plugin stores nothing but its settings.
 

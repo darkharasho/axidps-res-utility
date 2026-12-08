@@ -15,6 +15,13 @@
   // window was closed across a fight's end and the next one's start).
   const NEW_FIGHT_MS = 5000;
 
+  // A squad feed's state for a squad mate is ignored this soon after a combat `state` event for
+  // them: the two come from different files, and a snapshot written just before a down can arrive
+  // after it.
+  const STATE_TRUST_MS = 3000;
+  // A fight feed placing the running fight's start this much earlier than known corrects it.
+  const EARLIER_MS = 1000;
+
   const DEFAULT_SKILLS = typeof module === "object" && module.exports ? require("./skills.js") : root.resSkills;
 
   // `local` arguments are the page's own clock (Date.now()); combat times are core's (`t`).
@@ -26,17 +33,24 @@
     const maxHit = Math.max(0, ...skills.map(s => s.hitMs));
 
     let casts = [];                     // {skill, account, t, hits: Map(ally account -> hit)}, oldest first
-    let hits = [];                      // every hit: {ally, cast, t, until, saved: null|true|false}
-    const downSince = new Map();        // squad account -> t they went down
+    let pending = [];                   // hits not yet saved or failed: {ally, cast, t, until, saved: null}
+    const downSince = new Map();        // squad account -> t they went down (-Infinity: before anything seen)
+    const stateAt = new Map();          // squad account -> t of their last combat `state` event
     const lastUp = new Map();           // squad account -> {t, since, hit} of their last stand-up
     const iolOn = new Map();            // squad account -> their latest buff-skill hit
     const members = new Map();          // account -> {name, me} from the squad feed
     const agentNames = new Map();       // account -> name from combat agents
     let meAccount = null;
-    let lastT = 0, localAt = 0, seen = false, sessionStart = null, fightStart = null;
+    let lastT = 0, localAt = 0, seen = false, sessionStart = null;
+    // The fight Fight view shows, in core time: from fightStart to fightEnd (null: still going).
+    // Placed from page-clock times; before the first combat batch there is no core time to place
+    // them in, so they wait in pendingStart/pendingEnd.
+    let fightStart = null, fightEnd = null, pendingStart = null, pendingEnd = null;
     let fightActive = false, lastSeq = 0;
+    let lastSquadStrike = null;         // t of the last strike between the squad and someone outside it
 
     const coreNow = local => lastT + Math.max(0, local - localAt);
+    const toCore = local => lastT + (local - localAt);
 
     // The squad account an agent counts for: itself, or the squad master of a pet, minion or clone.
     function accountOf(agents, id, petsToo) {
@@ -62,17 +76,21 @@
     function addHit(c, ally, t, until) {
       const h = {ally, cast: c, t, until, saved: null};
       c.hits.set(ally, h);
-      hits.push(h);
+      pending.push(h);
       return h;
     }
 
     // A squad mate went down or died: any of their hits still waiting fails.
     function fell(ally, t) {
-      for (const h of hits) if (h.ally === ally && h.saved === null && h.t <= t) h.saved = false;
+      let any = false;
+      for (const h of pending) if (h.ally === ally && h.t <= t) { h.saved = false; any = true; }
+      if (any) pending = pending.filter(h => h.saved === null);
     }
     // Time passed `t`: hits whose ally stayed up long enough are saved.
     function settle(t) {
-      for (const h of hits) if (h.saved === null && h.until <= t) h.saved = true;
+      let any = false;
+      for (const h of pending) if (h.until <= t) { h.saved = true; any = true; }
+      if (any) pending = pending.filter(h => h.saved === null);
     }
 
     // The most recent cast `ok` accepts within its skill's hit window before `t`, not yet holding `ally`.
@@ -104,6 +122,9 @@
       const up = lastUp.get(ally);
       if (since == null && up && e.t - up.t <= MOVE_MS) since = up.since;
       if (since == null) return;
+      // The first buff on this down wins; a second caster's buff on the same down earns nothing.
+      const prev = iolOn.get(ally);
+      if (prev && prev.saved === null && prev.t >= since && prev.cast.hits.get(ally) === prev) return;
       const mine = c => c.skill === s;
       const c = (srcAccount && latestCast(ally, e.t, since, c => mine(c) && c.account === srcAccount))
         || latestCast(ally, e.t, since, mine);
@@ -111,7 +132,7 @@
       // A stand-up just credited to a timing-only skill is this buff's: move it.
       if (since !== downSince.get(ally) && up.hit && up.hit.saved === null) {
         up.hit.cast.hits.delete(ally);
-        hits = hits.filter(h => h !== up.hit);
+        pending = pending.filter(h => h !== up.hit);
         up.hit = null;
       }
       const dur = typeof e.duration === "number" ? e.duration : s.saveMs;
@@ -134,9 +155,13 @@
         const s = skillOf.get(e.skill);
         const account = s && accountOf(agents, e.src, true);
         if (account) casts.push({skill: s, account, t: e.t, hits: new Map()});
+      } else if (e.type === "strike") {
+        const a = accountOf(agents, e.src, true), b = accountOf(agents, e.dst, true);
+        if ((a == null) !== (b == null)) lastSquadStrike = e.t;
       } else if (e.type === "state") {
         const ally = accountOf(agents, e.src, false);
         if (!ally) return;
+        stateAt.set(ally, e.t);
         if (e.state === "down") { fell(ally, e.t); downSince.set(ally, e.t); }
         else if (e.state === "dead") { fell(ally, e.t); downSince.delete(ally); }
         else if (e.state === "up") standUp(ally, e.t);
@@ -158,6 +183,11 @@
         if (e.t > lastT || !seen) { lastT = e.t; seen = true; }
       }
       if (events.length) localAt = local;
+      if (seen && pendingStart != null) {
+        fightStart = toCore(pendingStart);
+        fightEnd = pendingEnd == null ? null : toCore(pendingEnd);
+        pendingStart = pendingEnd = null;
+      }
     }
 
     function squad(feed, local) {
@@ -168,38 +198,89 @@
         if (!m || !m.account) continue;
         members.set(m.account, {name: m.name, me: !!m.me});
         if (m.me) meAccount = m.account;
-        if (m.state === "down") { if (!downSince.has(m.account)) downSince.set(m.account, now); }
+        const at = stateAt.get(m.account);
+        if (seen && at != null && now - at < STATE_TRUST_MS) continue;
+        // Down since some time before now: casts still on their way to us may predate it.
+        if (m.state === "down") { if (!downSince.has(m.account)) downSince.set(m.account, -Infinity); }
         else downSince.delete(m.account);
       }
       if (feed.fight) squadFight(!!feed.fight.active, local);
     }
 
-    function startFight(t) { fightStart = t; fightActive = true; }
+    // Fight view's fight, from page-clock times (endLocal null: still going).
+    function place(startLocal, endLocal) {
+      if (!seen) { pendingStart = startLocal; pendingEnd = endLocal; return; }
+      fightStart = toCore(startLocal);
+      fightEnd = endLocal == null ? null : toCore(endLocal);
+    }
+    function endNow(local) {
+      if (!seen) { if (pendingStart != null) pendingEnd = local; return; }
+      if (fightStart != null && fightEnd == null) fightEnd = toCore(local);
+    }
+    // The known fight's start on the page clock, or null.
+    function knownStartLocal() {
+      if (!seen) return pendingStart;
+      return fightStart == null ? null : localAt + (fightStart - lastT);
+    }
+    // Whether a fight starting at startLocal is a different one from the fight known.
+    function differs(startLocal) {
+      const known = knownStartLocal();
+      return known == null || Math.abs(startLocal - known) > NEW_FIGHT_MS;
+    }
 
-    // The squad feed's fight flag. Only reaches an open window, so the fight feed (which comes
-    // first when a window opens) places a start the window missed.
+    // The squad feed's fight flag, seen live while the window is open.
     function squadFight(active, local) {
-      if (active && !fightActive) startFight(coreNow(local));
+      if (active && !fightActive) place(local, null);
+      else if (!active && fightActive) endNow(local);
       fightActive = active;
     }
 
+    // The fight feed. It reaches only an open window, and comes first when one opens, so it places
+    // a fight the window missed: a running one from its length so far, an ended one from the
+    // saved fights list. While the player looks back at an older fight (`past`), its `fight` is
+    // that fight's, so it is not used.
     function fight(feed, local) {
       if (!feed || typeof feed !== "object") return;
       const live = feed.live || feed.state;
-      if (live !== "fight") { fightActive = false; return; }
-      const ms = feed.fight && typeof feed.fight.duration_ms === "number" ? feed.fight.duration_ms : 0;
-      const start = coreNow(local) - Math.max(0, ms);
-      if (!fightActive || fightStart == null || start > fightStart + NEW_FIGHT_MS) startFight(start);
+      if (live === "fight") {
+        if (feed.past != null) return;
+        const ms = feed.fight && typeof feed.fight.duration_ms === "number" ? Math.max(0, feed.fight.duration_ms) : 0;
+        const startLocal = local - ms;
+        const known = knownStartLocal();
+        // A later start is a new fight; a clearly earlier one is this fight placed better than
+        // the squad feed's "it started now".
+        if (!fightActive || known == null || startLocal > known + NEW_FIGHT_MS || startLocal < known - EARLIER_MS) place(startLocal, null);
+        fightActive = true;
+        return;
+      }
+      const entry = live === "last" && feed.live_fight != null && Array.isArray(feed.fights)
+        && feed.fights.find(f => f && f.id === feed.live_fight);
+      if (entry && typeof entry.end === "number" && typeof entry.duration_ms === "number") {
+        const startLocal = entry.end - entry.duration_ms;
+        if (differs(startLocal) || (seen ? fightEnd == null : pendingEnd == null)) place(startLocal, entry.end);
+      } else if (fightActive) {
+        endNow(local);
+      } else if (live === "last" && feed.past == null && seen && lastSquadStrike != null && feed.fight
+          && typeof feed.fight.duration_ms === "number") {
+        // An ended fight missed while closed and not in the saved list: it ended when the squad
+        // stopped trading blows.
+        const start = lastSquadStrike - feed.fight.duration_ms;
+        if (fightStart == null || fightEnd == null || Math.abs(start - fightStart) > NEW_FIGHT_MS) {
+          fightStart = start; fightEnd = lastSquadStrike;
+        }
+      }
+      fightActive = false;
     }
 
     function reset() {
-      casts = []; hits = []; sessionStart = null;
+      casts = []; pending = []; sessionStart = null;
     }
 
     function restart() {
       reset();
-      downSince.clear(); lastUp.clear(); iolOn.clear();
-      fightStart = null; fightActive = false; lastSeq = 0; lastT = 0; seen = false;
+      downSince.clear(); stateAt.clear(); lastUp.clear(); iolOn.clear();
+      fightStart = fightEnd = pendingStart = pendingEnd = null;
+      fightActive = false; lastSeq = 0; lastT = 0; seen = false; lastSquadStrike = null;
     }
 
     const nameOf = account => (members.get(account) || {}).name || agentNames.get(account) || account;
@@ -213,7 +294,7 @@
       for (const s of skills) {
         const rows = new Map();
         for (const c of casts) {
-          if (c.skill !== s || c.t < start) continue;
+          if (c.skill !== s || c.t < start || (mode === "fight" && fightEnd != null && c.t > fightEnd)) continue;
           let r = rows.get(c.account);
           if (!r) {
             r = {account: c.account, name: nameOf(c.account), me: c.account === meAccount, cast: 0, hit: 0, saved: 0, perCast: "", casts: []};

@@ -232,3 +232,116 @@ test("missed_batch_still_counts", () => {
   t.push(batch([st(0, 2, "down"), cast(1000, 3, 14419), st(1500, 2, "up"), tick(9000)], 12), 0);
   assert.deepStrictEqual(nums(rowOf(t.view(0, "session"), "banner", ":Bo.3")), [1, 1, 1]);
 });
+
+// Final-review findings. These use a real-looking page clock (Date.now() ≈ 1.8e12) against core
+// event times, and deliver feeds in the host's order.
+const NOW = 1.8e12;
+
+test("opened_after_a_fight_shows_it", () => {
+  const t = Tally.create();
+  t.push(batch([tick(800000)]), NOW);
+  // The window is closed: only combat arrives. The fight runs core 805000..825000.
+  t.push(batch([st(810000, 2, "down"), cast(811000, 3, 14419), st(812000, 2, "up"), tick(830000)]), NOW + 30000);
+  t.push(batch([cast(840000, 3, 14419), tick(840500)]), NOW + 40500);
+  // Opened after the fight: the fight feed (then a stale squad feed).
+  t.fight({live: "last", state: "last", live_fight: "F1", past: null, fight: {duration_ms: 20000},
+    fights: [{id: "F1", end: NOW + 25000, duration_ms: 20000}]}, NOW + 41000);
+  t.squad({members: [member(":Bo.3", "Bo"), member(":Ann.2", "Ann")], fight: {active: false}}, NOW + 41000);
+  assert.deepStrictEqual(nums(rowOf(t.view(NOW + 41000, "fight"), "banner", ":Bo.3")), [1, 1, 1], "the cast after the fight is not in it");
+  assert.deepStrictEqual(nums(rowOf(t.view(NOW + 41000, "session"), "banner", ":Bo.3")), [2, 1, 1]);
+});
+
+test("closed_through_two_fights_shows_the_last", () => {
+  const t = Tally.create();
+  t.push(batch([tick(800000)]), NOW);
+  t.fight({live: "fight", state: "fight", past: null, fight: {duration_ms: 0}}, NOW);   // fight 1, seen open
+  t.push(batch([cast(811000, 3, 14419), tick(830000)]), NOW + 30000);
+  // Closed. Fight 1 ends; fight 2 runs core 900000..950000 with one cast.
+  t.push(batch([cast(911000, 3, 14419), tick(960000)]), NOW + 160000);
+  t.fight({live: "last", state: "last", live_fight: "F2", past: null, fight: {duration_ms: 50000},
+    fights: [{id: "F2", end: NOW + 150000, duration_ms: 50000}, {id: "F1", end: NOW + 40000, duration_ms: 40000}]}, NOW + 161000);
+  assert.deepStrictEqual(nums(rowOf(t.view(NOW + 161000, "fight"), "banner", ":Bo.3")), [1, 0, 0]);
+});
+
+test("mid_fight_load_before_first_batch", () => {
+  const t = Tally.create();
+  t.fight({live: "fight", state: "fight", past: null, fight: {duration_ms: 30000}}, NOW);
+  t.squad({members: [member(":Me.1", "Me", {me: true}), member(":Ann.2", "Ann", {state: "down"}), member(":Bo.3", "Bo")],
+    fight: {active: true}}, NOW);
+  t.push(batch([cast(812000, 3, 14419), st(813000, 2, "up"), tick(819000)]), NOW + 3000);
+  assert.deepStrictEqual(nums(rowOf(t.view(NOW + 3000, "session"), "banner", ":Bo.3")), [1, 1, 1]);
+  assert.deepStrictEqual(nums(rowOf(t.view(NOW + 3000, "fight"), "banner", ":Bo.3")), [1, 1, 1]);
+});
+
+test("two_iols_one_credit", () => {
+  const t = run([st(0, 2, "down"), cast(1000, 1, 10244), cast(1000, 4, 10244), buff(1100, 1, 2, 999, 5000),
+    buff(1100, 4, 2, 999, 5000), st(1100, 2, "up"), buffEnd(6100, 0, 2, 999), tick(9000)]);
+  const v = t.view(0, "session");
+  assert.deepStrictEqual([nums(rowOf(v, "iol", ":Me.1")), nums(rowOf(v, "iol", ":Cy.4"))], [[1, 1, 1], [1, 0, 0]], "the first buff wins");
+});
+
+test("second_iol_after_standup_not_double_counted", () => {
+  const t = run([st(0, 2, "down"), cast(1000, 1, 10244), cast(1050, 4, 10244), buff(1100, 1, 2, 999, 5000),
+    st(1120, 2, "up"), buff(1200, 4, 2, 999, 5000), buffEnd(6200, 0, 2, 999), tick(9000)]);
+  const v = t.view(0, "session");
+  assert.deepStrictEqual([nums(rowOf(v, "iol", ":Me.1")), nums(rowOf(v, "iol", ":Cy.4"))], [[1, 1, 1], [1, 0, 0]]);
+});
+
+test("fight_picker_doesnt_move_live_fight", () => {
+  const t = Tally.create();
+  t.push(batch([tick(10000)]), 0);
+  t.fight({live: "fight", state: "fight", past: null, fight: {duration_ms: 0}}, 0);
+  t.push(batch([cast(30000, 3, 14419), tick(70000)]), 0);
+  // The player looks back at an older 10 s fight in the hub: `fight` is that fight's.
+  t.fight({live: "fight", state: "last", past: "20261207120000", fight: {duration_ms: 10000}}, 0);
+  t.fight({live: "fight", state: "last", past: "20261207120000", fight: {duration_ms: 10000}}, 6000);
+  assert.deepStrictEqual(nums(rowOf(t.view(6000, "fight"), "banner", ":Bo.3")), [1, 0, 0]);
+});
+
+test("stale_squad_snapshot_keeps_combat_down", () => {
+  const t = Tally.create();
+  t.push(batch([tick(500)]), 0);
+  t.squad({members: [member(":Ann.2", "Ann")], fight: {active: true}}, 0);
+  t.push(batch([st(1000, 2, "down")]), 100);
+  t.squad({members: [member(":Ann.2", "Ann")], fight: {active: true}}, 150);   // written before the down
+  t.push(batch([cast(1500, 3, 14419), st(2000, 2, "up"), tick(9000)]), 600);
+  assert.deepStrictEqual(nums(rowOf(t.view(600, "session"), "banner", ":Bo.3")), [1, 1, 1]);
+});
+
+test("settled_hits_not_rescanned", () => {
+  const time = hitsBefore => {
+    const t = Tally.create(), evs = [];
+    let tt = 0;
+    for (let i = 0; i < hitsBefore; i++) { evs.push(st(tt, 2, "down"), cast(tt + 100, 3, 14419), st(tt + 200, 2, "up")); tt += 6000; }
+    evs.push(tick(tt));
+    t.push(batch(evs), 0);
+    const strikes = [];
+    for (let i = 1; i <= 20000; i++) strikes.push(tick(tt + i));
+    const s = process.hrtime.bigint();
+    t.push(batch(strikes), 0);
+    return Number(process.hrtime.bigint() - s) / 1e6;
+  };
+  time(10);
+  const few = time(10), many = time(3000);
+  assert.ok(many < few * 4 + 10, `20k events: ${many.toFixed(1)} ms with 3000 old hits vs ${few.toFixed(1)} ms with 10`);
+});
+
+const hitBy = (t, src) => ev({t, type: "strike", src, dst: 20, skill: 1, value: 1});
+
+test("opened_after_unsaved_fight_ends_at_last_squad_strike", () => {
+  const t = Tally.create();
+  // Fight core 10000..60000 (squad strikes); not in the saved fights list. Enemies keep fighting each other after.
+  t.push(batch([hitBy(10000, 1), st(20000, 2, "down"), cast(21000, 3, 14419), st(22000, 2, "up"), hitBy(60000, 4),
+    cast(80000, 3, 14419), tick(85000)]), NOW);
+  t.fight({live: "last", state: "last", live_fight: null, past: null, fight: {duration_ms: 50000}, fights: []}, NOW + 1000);
+  t.squad({members: [], fight: {active: false}}, NOW + 1000);
+  assert.deepStrictEqual(nums(rowOf(t.view(NOW + 1000, "fight"), "banner", ":Bo.3")), [1, 1, 1]);
+});
+
+test("squad_feed_first_then_fight_feed_places_the_earlier_start", () => {
+  const t = Tally.create();
+  t.squad({members: [member(":Ann.2", "Ann", {state: "down"})], fight: {active: true}}, NOW);
+  t.fight({live: "fight", state: "fight", past: null, fight: {duration_ms: 30000}}, NOW);
+  t.push(batch([cast(812000, 3, 14419), st(813000, 2, "up"), tick(819000)]), NOW + 3000);
+  assert.deepStrictEqual(nums(rowOf(t.view(NOW + 3000, "fight"), "banner", ":Bo.3")), [1, 1, 1]);
+});

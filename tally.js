@@ -308,7 +308,7 @@
         const list = [...rows.values()];
         for (const r of list) r.perCast = (r.saved / r.cast).toFixed(1);
         list.sort((a, b) => b.saved / b.cast - a.saved / a.cast || b.saved - a.saved || a.name.localeCompare(b.name));
-        groups.push({key: s.key, name: s.name, rows: list});
+        groups.push({key: s.key, name: s.name, icon: s.icon || "", rows: list});
       }
       return {groups};
     }

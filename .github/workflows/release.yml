@@ -33,7 +33,7 @@ jobs:
         run: node --test
 
       - name: Zip the plugin
-        run: zip -X -q res-utility.zip axidps-plugin.json README.md LICENSE window.html tally.js skills.js
+        run: zip -X -q -r res-utility.zip axidps-plugin.json README.md LICENSE window.html tally.js skills.js icons
 
       - name: Attach it to the release
         env:

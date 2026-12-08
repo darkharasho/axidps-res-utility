@@ -8,7 +8,7 @@ mates don't need AxiDPS.
 
 ## What it shows
 
-One window, **Res Utility**, grouped by skill, one row per squad mate who cast it:
+One window, **Res Utility**, grouped by skill under its icon, one row per squad mate who cast it:
 
 | Column | Meaning |
 | --- | --- |
@@ -67,4 +67,5 @@ Nothing goes over the network. The plugin stores nothing but its settings.
 
 ## License
 
-MIT
+MIT. The skill icons in `icons/` are ArenaNet's, from the Guild Wars 2 render service; Guild Wars 2 and its
+assets are © ArenaNet.

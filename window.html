@@ -12,6 +12,7 @@
   .hd { color: var(--dim); font-size: .9em; }
   .hd .v { color: var(--dim); }
   .g { color: var(--dim); font-weight: 600; padding: 4px 2px 0; }
+  .g img { width: calc(16px * var(--text-scale, 1)); height: calc(16px * var(--text-scale, 1)); vertical-align: -3px; margin-right: 5px; border-radius: 2px; }
   .p { cursor: pointer; }
   .p:hover { background: var(--raise); }
   .p .n::before { content: "▸ "; color: var(--dim); }
@@ -59,7 +60,7 @@
     let html = `<div class="r hd"><span class="n"></span><span class="v">Cast</span><span class="v">Hit</span>` +
       `<span class="v">Saved</span><span class="v">Saved/cast</span></div>`;
     for (const g of v.groups) {
-      html += `<div class="g">${esc(g.name)}</div>`;
+      html += `<div class="g">${g.icon ? `<img src="${esc(g.icon)}" alt="">` : ""}${esc(g.name)}</div>`;
       for (const r of g.rows) {
         const id = g.key + "|" + r.account, isOpen = open.has(id);
         html += `<div class="r p${r.me ? " me" : ""}${isOpen ? " open" : ""}" data-row="${esc(id)}">` +

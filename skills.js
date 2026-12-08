@@ -9,16 +9,17 @@
 //   hitMs     how long after the cast starts a hit may come (the cast event is the cast's start)
 //   saveMs    how long a hit ally must then stay up to count as saved
 //   graceMs   buff skills: how long after the buff ends the ally must still be up
+//   icon      the skill icon shown beside its heading, bundled from the GW2 render service
 (function (root) {
   "use strict";
 
   const RES_SKILLS = [
     {key: "iol", name: "Illusion of Life", prof: "Mesmer", cast: [10244, 25541],
-      buffName: "Illusion of Life", hitMs: 1500, saveMs: 5000, graceMs: 1000},
-    {key: "banner", name: "Battle Standard", prof: "Warrior", cast: [14419, 14569],
+      icon: "icons/iol.png", buffName: "Illusion of Life", hitMs: 1500, saveMs: 5000, graceMs: 1000},
+    {key: "banner", name: "Battle Standard", prof: "Warrior", cast: [14419, 14569], icon: "icons/banner.png",
       hitMs: 2500, saveMs: 5000},
     // Nature's Renewal: the spirit's revive, cast by the spirit (credited to its ranger).
-    {key: "spirit", name: "Spirit of Nature", prof: "Ranger", cast: [12601],
+    {key: "spirit", name: "Spirit of Nature", prof: "Ranger", cast: [12601], icon: "icons/spirit.png",
       hitMs: 2500, saveMs: 5000},
   ];
 

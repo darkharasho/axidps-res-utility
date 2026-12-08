@@ -91,6 +91,11 @@ test("escapes_names", () => {
   assert.ok(!p.out.innerHTML.includes("<b>x"));
 });
 
+test("group_heading_shows_skill_icon", () => {
+  const p = fought();
+  assert.ok(/<div class="g"><img src="icons\/banner\.png" alt="">Battle Standard<\/div>/.test(p.out.innerHTML), p.out.innerHTML);
+});
+
 test("expand_shows_cast_list", () => {
   const p = fought();
   assert.ok(!p.out.innerHTML.includes("Hit: Ann"));

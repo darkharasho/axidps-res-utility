@@ -65,6 +65,7 @@ function run() {
 const html = fs.readFileSync(path.join(dir, "window.html"), "utf8")
   .replace(`<script src="/_sdk/axidps.js"></script>`, sdk + THEME)
   .replace(`src="skills.js"`, `src="../skills.js"`).replace(`src="tally.js"`, `src="../tally.js"`)
-  .replace(`<div id="out">`, `<div id="out">`);
+  .replace(`<meta charset="utf-8">`, `<meta charset="utf-8"><base href="../">`)
+  .replace(`src="../skills.js"`, `src="skills.js"`).replace(`src="../tally.js"`, `src="tally.js"`);
 fs.writeFileSync(path.join(__dirname, "preview.html"), html);
 console.log("wrote dev/preview.html");

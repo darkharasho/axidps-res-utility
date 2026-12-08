@@ -22,3 +22,11 @@ test("manifest", () => {
     ["board", "window.html", false, "beside-meter", "who cast res skills and how many they saved"]);
   assert.deepStrictEqual(w.settings, [{key: "show", type: "choice", label: "Show", options: ["Fight", "Session"], default: "Fight"}]);
 });
+
+test("each_skill_has_a_bundled_icon", () => {
+  const fs = require("fs"), path = require("path");
+  assert.deepStrictEqual(S.map(s => s.icon), ["icons/iol.png", "icons/banner.png", "icons/spirit.png"]);
+  for (const s of S) assert.ok(fs.statSync(path.join(__dirname, s.icon)).size > 0, s.icon);
+  const wf = fs.readFileSync(path.join(__dirname, ".github/workflows/release.yml"), "utf8");
+  assert.ok(/zip [^\n]*\bicons\b/.test(wf), "the release zip carries icons/");
+});

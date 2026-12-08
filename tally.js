@@ -11,6 +11,10 @@
   // A buff landing this soon after a stand-up explains it, and takes it from a timing-only cast.
   const MOVE_MS = 250;
 
+  // A fight feed placing the fight's start this much later than the one known is a new fight (the
+  // window was closed across a fight's end and the next one's start).
+  const NEW_FIGHT_MS = 5000;
+
   const DEFAULT_SKILLS = typeof module === "object" && module.exports ? require("./skills.js") : root.resSkills;
 
   // `local` arguments are the page's own clock (Date.now()); combat times are core's (`t`).
@@ -30,6 +34,7 @@
     const agentNames = new Map();       // account -> name from combat agents
     let meAccount = null;
     let lastT = 0, localAt = 0, seen = false, sessionStart = null, fightStart = null;
+    let fightActive = false, lastSeq = 0;
 
     const coreNow = local => lastT + Math.max(0, local - localAt);
 
@@ -140,6 +145,10 @@
 
     function push(batch, local) {
       if (!batch || !Array.isArray(batch.events)) return;
+      // Core restarted (its event numbers start again at 1): everything known is stale.
+      const first = batch.events.find(e => e && typeof e.seq === "number");
+      if (first && first.seq <= lastSeq) restart();
+      for (const e of batch.events) if (e && typeof e.seq === "number" && e.seq > lastSeq) lastSeq = e.seq;
       learn(batch.agents);
       const events = batch.events.filter(e => e && typeof e.t === "number").sort((a, b) => a.t - b.t);
       for (const e of events) {
@@ -162,12 +171,35 @@
         if (m.state === "down") { if (!downSince.has(m.account)) downSince.set(m.account, now); }
         else downSince.delete(m.account);
       }
+      if (feed.fight) squadFight(!!feed.fight.active, local);
     }
 
-    function fight(feed, local) {}
+    function startFight(t) { fightStart = t; fightActive = true; }
+
+    // The squad feed's fight flag. Only reaches an open window, so the fight feed (which comes
+    // first when a window opens) places a start the window missed.
+    function squadFight(active, local) {
+      if (active && !fightActive) startFight(coreNow(local));
+      fightActive = active;
+    }
+
+    function fight(feed, local) {
+      if (!feed || typeof feed !== "object") return;
+      const live = feed.live || feed.state;
+      if (live !== "fight") { fightActive = false; return; }
+      const ms = feed.fight && typeof feed.fight.duration_ms === "number" ? feed.fight.duration_ms : 0;
+      const start = coreNow(local) - Math.max(0, ms);
+      if (!fightActive || fightStart == null || start > fightStart + NEW_FIGHT_MS) startFight(start);
+    }
 
     function reset() {
       casts = []; hits = []; sessionStart = null;
+    }
+
+    function restart() {
+      reset();
+      downSince.clear(); lastUp.clear(); iolOn.clear();
+      fightStart = null; fightActive = false; lastSeq = 0; lastT = 0; seen = false;
     }
 
     const nameOf = account => (members.get(account) || {}).name || agentNames.get(account) || account;

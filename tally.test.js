@@ -157,3 +157,78 @@ test("one_ally_counted_once_per_cast", () => {
   const t = run([st(0, 2, "down"), cast(1000, 3, 14419), st(1200, 2, "up"), st(1400, 2, "down"), st(1600, 2, "up"), tick(9000)]);
   assert.deepStrictEqual(nums(rowOf(t.view(0, "session"), "banner", ":Bo.3")), [1, 1, 0]);
 });
+
+// Fight and session boundaries.
+const SQ = active => ({members: [member(":Me.1", "Me", {me: true}), member(":Bo.3", "Bo")], commander: null, fight: {active}});
+
+test("fight_resets_on_fight_start", () => {
+  const t = Tally.create();
+  t.squad(SQ(false), 0);
+  t.push(batch([cast(1000, 3, 14419)]), 0);
+  t.push(batch([tick(50000)]), 1000);
+  t.squad(SQ(true), 1000);
+  t.push(batch([cast(51000, 3, 14419), tick(52000)]), 3000);
+  assert.deepStrictEqual(nums(rowOf(t.view(3000, "fight"), "banner", ":Bo.3")), [1, 0, 0]);
+  assert.strictEqual(rowOf(t.view(3000, "fight"), "banner", ":Bo.3").casts[0].at_ms, 1000);
+  assert.deepStrictEqual(nums(rowOf(t.view(3000, "session"), "banner", ":Bo.3")), [2, 0, 0]);
+});
+
+test("no_fight_yet_shows_nothing", () => {
+  const t = run([cast(1000, 3, 14419)]);
+  assert.deepStrictEqual(t.view(0, "fight").groups, []);
+});
+
+test("closed_across_fight_start", () => {
+  const t = Tally.create();
+  t.squad(SQ(false), 0);
+  t.push(batch([cast(1000, 3, 14419), cast(40000, 3, 14419), tick(50000)]), 0);
+  // Reopened: the fight feed comes before the stale squad feed.
+  t.fight({live: "fight", fight: {duration_ms: 20000}}, 0);
+  t.squad(SQ(true), 0);
+  const r = rowOf(t.view(0, "fight"), "banner", ":Bo.3");
+  assert.deepStrictEqual([r.cast, r.casts[0].at_ms], [1, 10000]);
+  assert.deepStrictEqual(nums(rowOf(t.view(0, "session"), "banner", ":Bo.3")), [2, 0, 0]);
+});
+
+test("fight_feed_spots_a_new_fight_while_state_was_stale", () => {
+  const t = Tally.create();
+  t.push(batch([tick(10000)]), 0);
+  t.fight({live: "fight", fight: {duration_ms: 0}}, 0);          // fight 1 starts at 10000
+  t.push(batch([cast(20000, 3, 14419), cast(90000, 3, 14419), tick(100000)]), 0);
+  // Closed through fight 1's end and fight 2's start; reopened 20 s into fight 2.
+  t.fight({live: "fight", fight: {duration_ms: 20000}}, 0);
+  assert.deepStrictEqual(nums(rowOf(t.view(0, "fight"), "banner", ":Bo.3")), [1, 0, 0]);
+});
+
+test("last_fight_stays_after_it_ends", () => {
+  const t = Tally.create();
+  t.push(batch([tick(10000)]), 0);
+  t.fight({live: "fight", fight: {duration_ms: 0}}, 0);
+  t.push(batch([cast(12000, 3, 14419), tick(30000)]), 0);
+  t.fight({live: "last", fight: {duration_ms: 20000}}, 0);
+  t.squad(SQ(false), 0);
+  assert.deepStrictEqual(nums(rowOf(t.view(0, "fight"), "banner", ":Bo.3")), [1, 0, 0]);
+});
+
+test("seq_restart_clears", () => {
+  const t = Tally.create();
+  t.push({events: [{seq: 100, t: 1000, type: "cast", src: 3, dst: 0, skill: 14419}], agents: AG, skills: SKILLS, missed: 0}, 0);
+  t.push({events: [{seq: 1, t: 50, type: "cast", src: 4, dst: 0, skill: 14419}], agents: AG, skills: SKILLS, missed: 0}, 0);
+  const v = t.view(0, "session");
+  assert.strictEqual(rowOf(v, "banner", ":Bo.3"), undefined);
+  assert.deepStrictEqual(nums(rowOf(v, "banner", ":Cy.4")), [1, 0, 0]);
+});
+
+test("reset_keeps_down_state", () => {
+  const t = run([st(0, 2, "down"), cast(500, 3, 14419)]);
+  t.reset();
+  assert.deepStrictEqual(t.view(0, "session").groups, []);
+  t.push(batch([cast(1000, 3, 14419), st(1500, 2, "up"), tick(9000)]), 0);
+  assert.deepStrictEqual(nums(rowOf(t.view(0, "session"), "banner", ":Bo.3")), [1, 1, 1]);
+});
+
+test("missed_batch_still_counts", () => {
+  const t = Tally.create();
+  t.push(batch([st(0, 2, "down"), cast(1000, 3, 14419), st(1500, 2, "up"), tick(9000)], 12), 0);
+  assert.deepStrictEqual(nums(rowOf(t.view(0, "session"), "banner", ":Bo.3")), [1, 1, 1]);
+});

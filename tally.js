@@ -8,17 +8,24 @@
 (function (root) {
   "use strict";
 
+  // A buff landing this soon after a stand-up explains it, and takes it from a timing-only cast.
+  const MOVE_MS = 250;
+
   const DEFAULT_SKILLS = typeof module === "object" && module.exports ? require("./skills.js") : root.resSkills;
 
   // `local` arguments are the page's own clock (Date.now()); combat times are core's (`t`).
   function create(skills = DEFAULT_SKILLS) {
     const skillOf = new Map();          // cast id -> skill entry
     for (const s of skills) for (const id of s.cast) skillOf.set(id, s);
+    const buffSkillOf = new Map();      // buff name -> skill entry
+    for (const s of skills) if (s.buffName) buffSkillOf.set(s.buffName, s);
     const maxHit = Math.max(0, ...skills.map(s => s.hitMs));
 
     let casts = [];                     // {skill, account, t, hits: Map(ally account -> hit)}, oldest first
     let hits = [];                      // every hit: {ally, cast, t, until, saved: null|true|false}
     const downSince = new Map();        // squad account -> t they went down
+    const lastUp = new Map();           // squad account -> {t, since, hit} of their last stand-up
+    const iolOn = new Map();            // squad account -> their latest buff-skill hit
     const members = new Map();          // account -> {name, me} from the squad feed
     const agentNames = new Map();       // account -> name from combat agents
     let meAccount = null;
@@ -63,23 +70,62 @@
       for (const h of hits) if (h.saved === null && h.until <= t) h.saved = true;
     }
 
+    // The most recent cast `ok` accepts within its skill's hit window before `t`, not yet holding `ally`.
+    function latestCast(ally, t, since, ok) {
+      for (let i = casts.length - 1; i >= 0; i--) {
+        const c = casts[i];
+        if (t - c.t > maxHit) break;
+        if (c.t > t || c.t < since || t - c.t > c.skill.hitMs || c.hits.has(ally) || !ok(c)) continue;
+        return c;
+      }
+      return null;
+    }
+
     function standUp(ally, t) {
       const since = downSince.get(ally);
       downSince.delete(ally);
       if (since == null) return;
-      let best = null;
-      for (let i = casts.length - 1; i >= 0; i--) {
-        const c = casts[i];
-        if (t - c.t > maxHit) break;
-        if (c.skill.buffName || c.t > t || c.t < since || t - c.t > c.skill.hitMs || c.hits.has(ally)) continue;
-        best = c;
-        break;
-      }
-      if (best) addHit(best, ally, t, t + best.skill.saveMs);
+      lastUp.set(ally, {t, since});
+      // Already explained by an Illusion of Life on them.
+      const iol = iolOn.get(ally);
+      if (iol && iol.saved === null && iol.t <= t && t <= iol.until) return;
+      const c = latestCast(ally, t, since, c => !c.skill.buffName);
+      if (c) lastUp.get(ally).hit = addHit(c, ally, t, t + c.skill.saveMs);
     }
 
-    function event(e, agents) {
-      if (e.type === "cast") {
+    // A buff skill's buff landed on a squad mate who is down (or stood up just now).
+    function buffed(e, s, ally, srcAccount) {
+      let since = downSince.get(ally);
+      const up = lastUp.get(ally);
+      if (since == null && up && e.t - up.t <= MOVE_MS) since = up.since;
+      if (since == null) return;
+      const mine = c => c.skill === s;
+      const c = (srcAccount && latestCast(ally, e.t, since, c => mine(c) && c.account === srcAccount))
+        || latestCast(ally, e.t, since, mine);
+      if (!c) return;
+      // A stand-up just credited to a timing-only skill is this buff's: move it.
+      if (since !== downSince.get(ally) && up.hit && up.hit.saved === null) {
+        up.hit.cast.hits.delete(ally);
+        hits = hits.filter(h => h !== up.hit);
+        up.hit = null;
+      }
+      const dur = typeof e.duration === "number" ? e.duration : s.saveMs;
+      iolOn.set(ally, addHit(c, ally, e.t, e.t + dur + (s.graceMs || 0)));
+    }
+
+    function buffEnded(e, s, ally) {
+      const h = iolOn.get(ally);
+      if (h && h.cast.skill === s && h.saved === null && h.t <= e.t) h.until = e.t + (s.graceMs || 0);
+    }
+
+    function event(e, agents, names) {
+      if (e.type === "buff" || e.type === "buff_end") {
+        const s = buffSkillOf.get(names[e.skill]);
+        const ally = s && accountOf(agents, e.dst, false);
+        if (!ally) return;
+        if (e.type === "buff") buffed(e, s, ally, accountOf(agents, e.src, true));
+        else buffEnded(e, s, ally);
+      } else if (e.type === "cast") {
         const s = skillOf.get(e.skill);
         const account = s && accountOf(agents, e.src, true);
         if (account) casts.push({skill: s, account, t: e.t, hits: new Map()});
@@ -99,7 +145,7 @@
       for (const e of events) {
         if (sessionStart == null) sessionStart = e.t;
         settle(e.t);
-        event(e, batch.agents || {});
+        event(e, batch.agents || {}, batch.skills || {});
         if (e.t > lastT || !seen) { lastT = e.t; seen = true; }
       }
       if (events.length) localAt = local;

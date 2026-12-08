@@ -98,3 +98,62 @@ test("pending_save_resolves_by_clock", () => {
   assert.deepStrictEqual(nums(rowOf(t.view(100, "session"), "banner", ":Bo.3")), [1, 1, 0]);
   assert.deepStrictEqual(nums(rowOf(t.view(100 + 5001, "session"), "banner", ":Bo.3")), [1, 1, 1]);
 });
+
+// Illusion of Life: buff 999 is named "Illusion of Life" in the batch's skills.
+test("iol_hit_by_buff_src", () => {
+  const t = run([st(0, 2, "down"), cast(1000, 1, 10244), buff(1100, 1, 2, 999, 5000), buffEnd(6100, 0, 2, 999), tick(7200)]);
+  const r = rowOf(t.view(0, "session"), "iol", ":Me.1");
+  assert.deepStrictEqual([r.me, ...nums(r)], [true, 1, 1, 1]);
+  assert.deepStrictEqual(r.casts[0].saved, ["Ann"]);
+});
+
+test("iol_down_after_buff_end", () => {
+  const t = run([st(0, 2, "down"), cast(1000, 1, 10244), buff(1100, 1, 2, 999, 5000), buffEnd(6100, 0, 2, 999),
+    st(6500, 2, "down"), tick(7200)]);
+  assert.deepStrictEqual(nums(rowOf(t.view(0, "session"), "iol", ":Me.1")), [1, 1, 0]);
+});
+
+test("iol_missing_buff_end_falls_back", () => {
+  const t = run([st(0, 2, "down"), cast(1000, 1, 10244), buff(1100, 1, 2, 999, 5000), tick(7050)]);
+  assert.deepStrictEqual(nums(rowOf(t.view(0, "session"), "iol", ":Me.1")), [1, 1, 0], "not before 1100+5000+1000");
+  t.push(batch([tick(7200)]), 0);
+  assert.deepStrictEqual(nums(rowOf(t.view(0, "session"), "iol", ":Me.1")), [1, 1, 1]);
+});
+
+test("iol_beats_banner", () => {
+  const t = run([st(0, 2, "down"), cast(1000, 3, 14419), cast(1000, 1, 10244), buff(1100, 1, 2, 999, 5000),
+    st(1100, 2, "up"), buffEnd(6100, 0, 2, 999), tick(9000)]);
+  const v = t.view(0, "session");
+  assert.deepStrictEqual(nums(rowOf(v, "iol", ":Me.1")), [1, 1, 1]);
+  assert.deepStrictEqual(nums(rowOf(v, "banner", ":Bo.3")), [1, 0, 0]);
+});
+
+test("banner_credit_moves_to_iol", () => {
+  const t = run([st(0, 2, "down"), cast(1000, 3, 14419), cast(1000, 1, 10244), st(1100, 2, "up"),
+    buff(1200, 1, 2, 999, 5000), buffEnd(6200, 0, 2, 999), tick(9000)]);
+  const v = t.view(0, "session");
+  assert.deepStrictEqual(nums(rowOf(v, "iol", ":Me.1")), [1, 1, 1]);
+  assert.deepStrictEqual(nums(rowOf(v, "banner", ":Bo.3")), [1, 0, 0]);
+});
+
+test("iol_buff_from_unknown_src_goes_to_latest_iol_cast", () => {
+  const t = run([st(0, 2, "down"), cast(1000, 1, 10244), buff(1100, 20, 2, 999, 5000), buffEnd(6100, 0, 2, 999), tick(9000)]);
+  assert.deepStrictEqual(nums(rowOf(t.view(0, "session"), "iol", ":Me.1")), [1, 1, 1]);
+});
+
+test("iol_buff_without_cast_not_credited", () => {
+  const t = run([st(0, 2, "down"), buff(1100, 1, 2, 999, 5000), tick(9000)]);
+  assert.deepStrictEqual(t.view(0, "session").groups, []);
+});
+
+test("overlap_most_recent_wins", () => {
+  const t = run([st(0, 2, "down"), cast(1000, 3, 14419), cast(1500, 4, 14419), st(2000, 2, "up"), tick(9000)]);
+  const v = t.view(0, "session");
+  assert.deepStrictEqual(nums(rowOf(v, "banner", ":Cy.4")), [1, 1, 1]);
+  assert.deepStrictEqual(nums(rowOf(v, "banner", ":Bo.3")), [1, 0, 0]);
+});
+
+test("one_ally_counted_once_per_cast", () => {
+  const t = run([st(0, 2, "down"), cast(1000, 3, 14419), st(1200, 2, "up"), st(1400, 2, "down"), st(1600, 2, "up"), tick(9000)]);
+  assert.deepStrictEqual(nums(rowOf(t.view(0, "session"), "banner", ":Bo.3")), [1, 1, 0]);
+});

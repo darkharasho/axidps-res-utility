@@ -1,0 +1,137 @@
+// Runs the page's own script against a stand-in SDK that delivers events in the host's order:
+// `ready` first (settings still {}), then `settings`, then feeds.
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("fs"), path = require("path"), vm = require("vm");
+
+function load(stored, extra = {}) {
+  const html = fs.readFileSync(path.join(__dirname, "window.html"), "utf8");
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+  const H = {};
+  let settings = {}, readyFn = null, now = 0;
+  const els = {};
+  const el = id => els[id] || (els[id] = {id, innerHTML: "", textContent: "", hidden: false, listeners: {},
+    addEventListener(t, f) { this.listeners[t] = f; }});
+  const out = el("out");
+  const axidps = Object.assign({
+    on(t, f) { (H[t] = H[t] || []).push(f); },
+    ready(f) { readyFn = f; },
+    events: ["combat", "squad", "fight"],
+    esc: s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"),
+    clock: ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`,
+    settings: {get: () => JSON.parse(JSON.stringify(settings)), set(o) { settings = o; }},
+    window: {setStatus() {}},
+  }, extra.axidps || {});
+  const ctx = {axidps, document: {getElementById: el}, console, setInterval() {}, setTimeout, clearTimeout,
+    Date: {now: () => now}, JSON, Math, Number, String, Set, Map,
+    resSkills: require("./skills.js"), resTally: require("./tally.js")};
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  for (const s of scripts) vm.runInContext(s, ctx);
+  const emit = (t, v) => (H[t] || []).forEach(f => f(v));
+  return {
+    out, emit, el, at(ms) { now = ms; },
+    start() {
+      readyFn({plugin: "darkharasho.res-utility", window: "board", api: 1, permissions: []});
+      settings = JSON.parse(JSON.stringify(stored));
+      emit("settings", axidps.settings.get());
+    },
+    press(dataset) {
+      const f = out.listeners.mousedown;
+      assert.ok(f, "acts on mousedown");
+      f({button: 0, target: {closest: () => ({dataset})}});
+    },
+  };
+}
+
+const AG = {1: {kind: "squad", name: "Me", account: ":Me.1", me: true}, 2: {kind: "squad", name: "Ann", account: ":Ann.2"}};
+const SQ = (active, extra = []) => ({members: [{account: ":Me.1", name: "Me", me: true, group: 1, here: true, state: "up"},
+  {account: ":Ann.2", name: "Ann", me: false, group: 1, here: true, state: "up"}, ...extra], commander: null, fight: {active}});
+// Me plants a Battle Standard that stands Ann up, and she stays up.
+const BANNER_HIT = {agents: AG, skills: {}, missed: 0, events: [
+  {seq: 1, t: 1000, type: "state", src: 2, dst: 0, state: "down"},
+  {seq: 2, t: 2000, type: "cast", src: 1, dst: 0, skill: 14419},
+  {seq: 3, t: 2500, type: "state", src: 2, dst: 0, state: "up"},
+  {seq: 4, t: 9000, type: "strike", src: 1, dst: 9, skill: 1, value: 1}]};
+
+function fought(stored = {}) {
+  const p = load(stored);
+  p.start();
+  p.emit("squad", SQ(false));
+  p.emit("combat", {agents: AG, skills: {}, missed: 0, events: [{seq: 0, t: 500, type: "strike", src: 1, dst: 9, skill: 1, value: 1}]});
+  p.emit("squad", SQ(true));
+  p.emit("combat", BANNER_HIT);
+  return p;
+}
+
+test("empty_state", () => {
+  const p = load({});
+  p.start();
+  assert.ok(p.out.innerHTML.includes("No res skills cast yet."), p.out.innerHTML);
+});
+
+test("renders_row_and_me", () => {
+  const p = fought();
+  const h = p.out.innerHTML;
+  assert.ok(h.includes("Battle Standard"), h);
+  assert.ok(/class="[^"]*\bme\b/.test(h), "your row is marked");
+  assert.ok(h.includes(">You<"), "your row reads You");
+  assert.ok(h.includes("Saved/cast"));
+  assert.ok(/<span class="v">1<\/span><span class="v">1<\/span><span class="v">1<\/span><span class="v">1\.0<\/span>/.test(h), h);
+});
+
+test("escapes_names", () => {
+  const p = load({});
+  p.start();
+  const bad = {1: {kind: "squad", name: "<b>x</b>", account: ":X.1"}};
+  p.emit("squad", {members: [{account: ":X.1", name: "<b>x</b>", me: false, state: "up"}], fight: {active: false}});
+  p.emit("combat", {agents: bad, skills: {}, missed: 0, events: [{seq: 1, t: 1, type: "cast", src: 1, dst: 0, skill: 14419}]});
+  p.emit("settings", {show: "Session"});
+  assert.ok(p.out.innerHTML.includes("&lt;b&gt;x"), p.out.innerHTML);
+  assert.ok(!p.out.innerHTML.includes("<b>x"));
+});
+
+test("expand_shows_cast_list", () => {
+  const p = fought();
+  assert.ok(!p.out.innerHTML.includes("Hit: Ann"));
+  p.press({row: "banner|:Me.1"});
+  assert.ok(p.out.innerHTML.includes("Hit: Ann"), p.out.innerHTML);
+  assert.ok(p.out.innerHTML.includes("Saved: Ann"));
+  p.emit("combat", {agents: AG, skills: {}, missed: 0, events: [{seq: 9, t: 9500, type: "strike", src: 1, dst: 9, skill: 1, value: 1}]});
+  assert.ok(p.out.innerHTML.includes("Hit: Ann"), "stays open across a redraw");
+  p.press({row: "banner|:Me.1"});
+  assert.ok(!p.out.innerHTML.includes("Hit: Ann"), "a second press closes it");
+});
+
+test("cast_with_no_hits_says_so", () => {
+  const p = load({show: "Session"});
+  p.start();
+  p.emit("combat", {agents: AG, skills: {}, missed: 0, events: [{seq: 1, t: 1000, type: "cast", src: 1, dst: 0, skill: 14419}]});
+  p.press({row: "banner|:Me.1"});
+  assert.ok(p.out.innerHTML.includes("No one hit"), p.out.innerHTML);
+});
+
+test("session_reset_confirms", () => {
+  const p = fought({show: "Session"});
+  assert.ok(p.out.innerHTML.includes("Reset"));
+  p.press({act: "reset"});
+  assert.ok(p.out.innerHTML.includes("Reset session totals?"));
+  assert.ok(p.out.innerHTML.includes("Battle Standard"), "nothing cleared yet");
+  p.press({act: "cancel"});
+  assert.ok(!p.out.innerHTML.includes("Reset session totals?"));
+  assert.ok(p.out.innerHTML.includes("Battle Standard"));
+  p.press({act: "reset"});
+  p.press({act: "confirm"});
+  assert.ok(p.out.innerHTML.includes("No res skills cast yet."), p.out.innerHTML);
+});
+
+test("fight_mode_has_no_reset", () => {
+  const p = fought();
+  assert.ok(!p.out.innerHTML.includes("Reset"));
+});
+
+test("needs_newer_axidps", () => {
+  const p = load({}, {axidps: {events: ["fight"]}});
+  p.start();
+  assert.ok(p.out.innerHTML.includes("Needs a newer AxiDPS."), p.out.innerHTML);
+});

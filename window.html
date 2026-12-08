@@ -1,0 +1,107 @@
+<!doctype html>
+<meta charset="utf-8">
+<script src="/_sdk/axidps.js"></script>
+<script src="skills.js"></script>
+<script src="tally.js"></script>
+<style>
+  body { padding: 4px 6px 6px; width: 300px; box-sizing: border-box; }
+  .r { display: grid; grid-template-columns: minmax(0, 1fr) 34px 30px 40px 58px; gap: 4px; align-items: center;
+    height: calc(var(--rh) - 4px); padding: 0 2px; border-radius: var(--rs); }
+  .r .v { font-variant-numeric: tabular-nums; text-align: right; }
+  .r .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hd { color: var(--dim); font-size: .9em; }
+  .hd .v { color: var(--dim); }
+  .g { color: var(--dim); font-weight: 600; padding: 4px 2px 0; }
+  .p { cursor: pointer; }
+  .p:hover { background: var(--raise); }
+  .p .n::before { content: "▸ "; color: var(--dim); }
+  .p.open .n::before { content: "▾ "; }
+  .p.me .n { color: var(--title); font-weight: 600; }
+  .cs { margin: 0 0 4px 12px; border-left: var(--bw) solid var(--line); padding-left: 6px; color: var(--dim); }
+  .c { display: grid; grid-template-columns: 38px 1fr; gap: 6px; padding: 1px 0; }
+  .c .t { font-variant-numeric: tabular-nums; }
+  .c .sv { margin-left: 10px; }
+  .empty { color: var(--dim); padding: 4px 2px; }
+  .foot { padding: 6px 2px 0; color: var(--dim); }
+  .foot a { cursor: pointer; color: var(--accent); margin-left: 8px; }
+  .foot a:first-child { margin-left: 0; }
+  .foot a.danger { color: var(--bad, var(--accent)); }
+</style>
+<div id="out"><p class="empty">No res skills cast yet.</p></div>
+<script>
+  "use strict";
+  const T = window.resTally.create();
+  const esc = s => axidps.esc(String(s ?? ""));
+  const open = new Set();          // rows ("skill|account") whose cast list is shown
+  let settings = {}, ok = false, confirming = false;
+
+  const mode = () => settings.show === "Session" ? "session" : "fight";
+  const out = document.getElementById("out");
+  const set = html => { if (out._html !== html) { out._html = html; out.innerHTML = html; } };
+
+  function castLine(c) {
+    const hit = c.hit.length ? "Hit: " + c.hit.map(esc).join(", ") + (c.saved.length ? `<span class="sv">Saved: ${c.saved.map(esc).join(", ")}</span>` : "") : "No one hit";
+    return `<div class="c"><span class="t">${esc(axidps.clock(c.at_ms))}</span><span>${hit}</span></div>`;
+  }
+
+  function footer() {
+    if (mode() !== "session") return "";
+    return confirming
+      ? `<div class="foot">Reset session totals? <a class="danger" data-act="confirm">Reset</a><a data-act="cancel">Cancel</a></div>`
+      : `<div class="foot"><a data-act="reset">Reset</a></div>`;
+  }
+
+  function render() {
+    if (!ok) return;
+    const v = T.view(Date.now(), mode());
+    setStatus(mode() === "session" ? "Session" : "");
+    if (!v.groups.length) { confirming = false; set(`<p class="empty">No res skills cast yet.</p>`); return; }
+    let html = `<div class="r hd"><span class="n"></span><span class="v">Cast</span><span class="v">Hit</span>` +
+      `<span class="v">Saved</span><span class="v">Saved/cast</span></div>`;
+    for (const g of v.groups) {
+      html += `<div class="g">${esc(g.name)}</div>`;
+      for (const r of g.rows) {
+        const id = g.key + "|" + r.account, isOpen = open.has(id);
+        html += `<div class="r p${r.me ? " me" : ""}${isOpen ? " open" : ""}" data-row="${esc(id)}">` +
+          `<span class="n">${esc(r.me ? "You" : r.name)}</span><span class="v">${r.cast}</span><span class="v">${r.hit}</span>` +
+          `<span class="v">${r.saved}</span><span class="v">${esc(r.perCast)}</span></div>`;
+        if (isOpen) html += `<div class="cs">` + r.casts.map(castLine).join("") + `</div>`;
+      }
+    }
+    set(html + footer());
+  }
+
+  let lastStatus = null;
+  function setStatus(text) {
+    if (text !== lastStatus && axidps.window && axidps.window.setStatus) { lastStatus = text; axidps.window.setStatus(text); }
+  }
+
+  // On mousedown, not click: the window redraws every second, and a redraw between press and
+  // release would lose a click.
+  out.addEventListener("mousedown", e => {
+    if (e.button !== 0) return;
+    const t = e.target.closest("[data-row], [data-act]");
+    if (!t) return;
+    const d = t.dataset;
+    if (d.row) { if (open.has(d.row)) open.delete(d.row); else open.add(d.row); }
+    else if (d.act === "reset") confirming = true;
+    else if (d.act === "cancel") confirming = false;
+    else if (d.act === "confirm") { confirming = false; open.clear(); T.reset(); }
+    render();
+  });
+
+  axidps.on("settings", s => { settings = s || {}; confirming = false; render(); });
+  axidps.on("squad", s => { T.squad(s, Date.now()); render(); });
+  axidps.on("fight", f => { T.fight(f, Date.now()); render(); });
+  axidps.on("combat", b => { T.push(b, Date.now()); render(); });
+  axidps.ready(() => {
+    const ev = axidps.events || [];
+    if (!ev.includes("combat") || !ev.includes("squad")) {
+      out.innerHTML = `<p class="empty">Needs a newer AxiDPS.</p>`;
+      return;
+    }
+    ok = true;
+    render();
+    setInterval(render, 1000);
+  });
+</script>

@@ -1,0 +1,100 @@
+const test = require("node:test");
+const assert = require("node:assert");
+const Tally = require("./tally.js");
+
+const AG = {
+  1: {kind: "squad", name: "Me", account: ":Me.1", me: true},
+  2: {kind: "squad", name: "Ann", account: ":Ann.2"},
+  3: {kind: "squad", name: "Bo", account: ":Bo.3"},
+  4: {kind: "squad", name: "Cy", account: ":Cy.4"},
+  20: {kind: "player", team: 5, prof: 2, spec: "Berserker"},
+  21: {kind: "player", team: 9, prof: 2, spec: "Berserker"},
+  30: {kind: "npc", name: "Spirit of Nature", species: 1, master: 3},
+};
+const SKILLS = {999: "Illusion of Life", 10244: "Illusion of Life", 14419: "Battle Standard", 12601: "Nature's Renewal"};
+let seq = 0;
+const ev = o => Object.assign({seq: ++seq}, o);
+const cast = (t, src, skill) => ev({t, type: "cast", src, dst: 0, skill});
+const st = (t, src, state) => ev({t, type: "state", src, dst: 0, state});
+const buff = (t, src, dst, skill, duration) => ev({t, type: "buff", src, dst, skill, duration});
+const buffEnd = (t, src, dst, skill) => ev({t, type: "buff_end", src, dst, skill});
+const tick = t => ev({t, type: "strike", src: 20, dst: 21, skill: 1, value: 1});
+const batch = (events, missed = 0) => ({events, agents: AG, skills: SKILLS, missed});
+const member = (account, name, o = {}) => Object.assign({name, account, group: 1, me: false, here: true, state: "up"}, o);
+
+function run(events, local = 0) {
+  const t = Tally.create();
+  t.push(batch(events), local);
+  return t;
+}
+const group = (v, key) => v.groups.find(g => g.key === key);
+const rowOf = (v, key, account) => { const g = group(v, key); return g && g.rows.find(r => r.account === account); };
+const nums = r => r && [r.cast, r.hit, r.saved];
+
+test("banner_hit_and_saved", () => {
+  const t = run([st(0, 2, "down"), cast(1000, 3, 14419), st(2000, 2, "up"), tick(7100)]);
+  const r = rowOf(t.view(0, "session"), "banner", ":Bo.3");
+  assert.deepStrictEqual([r.cast, r.hit, r.saved, r.perCast, r.name, r.me], [1, 1, 1, "1.0", "Bo", false]);
+  assert.deepStrictEqual([r.casts[0].hit, r.casts[0].saved], [["Ann"], ["Ann"]]);
+  assert.strictEqual(group(t.view(0, "session"), "banner").name, "Battle Standard");
+});
+
+test("redown_inside_save_window", () => {
+  const t = run([st(0, 2, "down"), cast(1000, 3, 14419), st(2000, 2, "up"), st(4000, 2, "down"), tick(7100)]);
+  assert.deepStrictEqual(nums(rowOf(t.view(0, "session"), "banner", ":Bo.3")), [1, 1, 0]);
+});
+
+test("standup_after_hit_window_not_credited", () => {
+  const t = run([st(0, 2, "down"), cast(1000, 3, 14419), st(1000 + 2501, 2, "up"), tick(9000)]);
+  assert.deepStrictEqual(nums(rowOf(t.view(0, "session"), "banner", ":Bo.3")), [1, 0, 0]);
+});
+
+test("down_after_cast_not_hit", () => {
+  const t = run([cast(1000, 3, 14419), st(1500, 2, "down"), st(2000, 2, "up"), tick(9000)]);
+  assert.deepStrictEqual(nums(rowOf(t.view(0, "session"), "banner", ":Bo.3")), [1, 0, 0]);
+});
+
+test("dead_to_up_never_credited", () => {
+  const t = run([st(0, 2, "dead"), cast(1000, 3, 14419), st(1500, 2, "up"), tick(9000)]);
+  assert.deepStrictEqual(nums(rowOf(t.view(0, "session"), "banner", ":Bo.3")), [1, 0, 0]);
+});
+
+test("pet_cast_credited_to_master", () => {
+  const t = run([st(0, 2, "down"), cast(1000, 30, 12601), st(1800, 2, "up"), tick(9000)]);
+  const r = rowOf(t.view(0, "session"), "spirit", ":Bo.3");
+  assert.deepStrictEqual([r.name, ...nums(r)], ["Bo", 1, 1, 1]);
+});
+
+test("non_squad_ignored", () => {
+  let t = run([cast(1000, 20, 14419), tick(9000)]);
+  assert.deepStrictEqual(t.view(0, "session").groups, []);
+  t = run([st(0, 21, "down"), cast(1000, 3, 14419), st(1500, 21, "up"), tick(9000)]);
+  assert.deepStrictEqual(nums(rowOf(t.view(0, "session"), "banner", ":Bo.3")), [1, 0, 0]);
+});
+
+test("seeded_down_from_squad_feed", () => {
+  const t = Tally.create();
+  t.push(batch([tick(500)]), 0);
+  t.squad({members: [member(":Me.1", "Me", {me: true}), member(":Ann.2", "Ann", {state: "down"}), member(":Bo.3", "Bo")],
+    commander: null, fight: {active: true}}, 0);
+  t.push(batch([cast(1000, 3, 14419), st(1500, 2, "up"), tick(9000)]), 0);
+  assert.deepStrictEqual(nums(rowOf(t.view(0, "session"), "banner", ":Bo.3")), [1, 1, 1]);
+});
+
+test("sorted_and_me", () => {
+  const t = run([
+    st(0, 2, "down"), st(0, 4, "down"), cast(1000, 3, 14419), st(1500, 2, "up"), st(1500, 4, "up"),
+    st(9000, 2, "down"), cast(10000, 1, 14419), st(10500, 2, "up"), tick(20000)]);
+  const rows = group(t.view(0, "session"), "banner").rows;
+  assert.deepStrictEqual(rows.map(r => [r.name, r.perCast, r.me]), [["Bo", "2.0", false], ["Me", "1.0", true]]);
+});
+
+test("empty_view", () => {
+  assert.deepStrictEqual(Tally.create().view(0, "session").groups, []);
+});
+
+test("pending_save_resolves_by_clock", () => {
+  const t = run([st(0, 2, "down"), cast(1000, 3, 14419), st(2000, 2, "up")], 100);
+  assert.deepStrictEqual(nums(rowOf(t.view(100, "session"), "banner", ":Bo.3")), [1, 1, 0]);
+  assert.deepStrictEqual(nums(rowOf(t.view(100 + 5001, "session"), "banner", ":Bo.3")), [1, 1, 1]);
+});

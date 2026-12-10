@@ -54,14 +54,15 @@ per cast.
   mates out of your range aren't seen, and if AxiDPS falls behind for a moment the events it
   skipped aren't counted.
 
-## Why it needs `combat`, `squad` and `fight`
+## Why it needs `combat`, `squad` and `fight-live`
 
 - `combat` (shown as "Reads combat events involving your squad (hits, heals, boons, casts)"): the
   casts, buffs and downed/up changes it counts. It never includes positions.
 - `squad` (basic): who is in your squad, their names, and who is downed right now, so a window
   opened mid-fight knows who is down.
-- `fight` (basic): when the current or last fight started and ended, so **Fight** view is right even if the window
-  was closed during it.
+- `fight-live` (needs verification): when the current or last fight started and ended, as it
+  happens, so **Fight** view is right even if the window was closed during it and lines up with
+  the combat events. Needs axidps 1.5.0 or later.
 
 Nothing goes over the network. The plugin stores nothing but its settings.
 

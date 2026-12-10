@@ -15,7 +15,7 @@ test("skills_list", () => {
 
 test("manifest", () => {
   const m = require("./axidps-plugin.json");
-  assert.deepStrictEqual([m.id, m.version, m.permissions], ["darkharasho.res-utility", "0.1.0", ["combat", "squad", "fight"]]);
+  assert.deepStrictEqual([m.id, m.version, m.permissions], ["darkharasho.res-utility", "0.2.0", ["combat", "squad", "fight-live"]]);
   assert.strictEqual(m.network, undefined, "no network: text only");
   const w = m.windows[0];
   assert.deepStrictEqual([w.id, w.entry, w.open, w.place, w.description],

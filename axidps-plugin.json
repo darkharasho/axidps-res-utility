@@ -1,10 +1,10 @@
 {
   "id": "darkharasho.res-utility",
   "name": "Res Utility",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "darkharasho",
   "api": 1,
-  "permissions": ["combat", "squad", "fight"],
+  "permissions": ["combat", "squad", "fight-live"],
   "windows": [
     {"id": "board", "title": "Res Utility", "entry": "window.html", "open": false, "place": "beside-meter",
      "description": "who cast res skills and how many they saved",

@@ -57,7 +57,7 @@
     const v = T.view(Date.now(), mode());
     setStatus(mode() === "session" ? "Session" : "");
     if (!v.groups.length) { confirming = false; set(`<p class="empty">No res skills cast yet.</p>`); return; }
-    let html = `<div class="r hd"><span class="n"></span><span class="v">Cast</span><span class="v">Hit</span>` +
+    let html = `<div class="r hd"><span class="n">Res skill</span><span class="v">Cast</span><span class="v">Hit</span>` +
       `<span class="v">Saved</span><span class="v">Saved/cast</span></div>`;
     for (const g of v.groups) {
       html += `<div class="g">${g.icon ? `<img src="${esc(g.icon)}" alt="">` : ""}${esc(g.name)}</div>`;

@@ -58,6 +58,7 @@ function run() {
   emit("combat", {agents: F.batch.agents, skills: {}, missed: 0, events: [{seq: 0, t: 900, type: "strike", src: 1, dst: 99, skill: 1, value: 1}]});
   emit("squad", {members: F.members, fight: {active: true}});
   emit("combat", F.batch);
+  emit("squad", {members: F.members, fight: {active: false}});   // after the fight: everyone shows
   if (location.search.includes("open")) document.querySelector('[data-row="banner|:Rin.1"]').dispatchEvent(new MouseEvent("mousedown", {bubbles: true, button: 0}));
 }
 </script>`;

@@ -127,7 +127,43 @@ test("session_reset_confirms", () => {
   assert.ok(p.out.innerHTML.includes("Battle Standard"));
   p.press({act: "reset"});
   p.press({act: "confirm"});
-  assert.ok(p.out.innerHTML.includes("No res skills cast yet."), p.out.innerHTML);
+  assert.ok(!p.out.innerHTML.includes("Battle Standard"), p.out.innerHTML);
+  assert.ok(p.out.innerHTML.includes("Everyone else shows when the fight ends."), "still in the fight");
+});
+
+// Ann plants a Battle Standard too.
+const ANN_CAST = {agents: AG, skills: {}, missed: 0, events: [{seq: 5, t: 9500, type: "cast", src: 2, dst: 0, skill: 14419}]};
+
+test("others_wait_until_the_fight_ends", () => {
+  const p = fought();
+  p.emit("combat", ANN_CAST);
+  let h = p.out.innerHTML;
+  assert.ok(h.includes(">You<"), "your own row shows in the fight");
+  assert.ok(!h.includes(">Ann<"), "others are hidden in the fight: " + h);
+  assert.ok(h.includes("Everyone else shows when the fight ends."), h);
+  p.emit("squad", SQ(false));
+  h = p.out.innerHTML;
+  assert.ok(h.includes(">Ann<"), "others show once it ends: " + h);
+  assert.ok(!h.includes("Everyone else shows"), h);
+});
+
+test("session_view_hides_others_in_a_fight", () => {
+  const p = fought({show: "Session"});
+  p.emit("combat", ANN_CAST);
+  assert.ok(!p.out.innerHTML.includes(">Ann<"), p.out.innerHTML);
+  assert.ok(p.out.innerHTML.includes("Reset"), "reset still there");
+});
+
+test("only_others_cast_in_a_fight", () => {
+  const p = load({});
+  p.start();
+  p.emit("squad", SQ(false));
+  p.emit("combat", {agents: AG, skills: {}, missed: 0, events: [{seq: 0, t: 500, type: "strike", src: 1, dst: 9, skill: 1, value: 1}]});
+  p.emit("squad", SQ(true));
+  p.emit("combat", ANN_CAST);
+  const h = p.out.innerHTML;
+  assert.ok(!h.includes("Ann") && !h.includes("Battle Standard"), h);
+  assert.ok(h.includes("Everyone else shows when the fight ends."), h);
 });
 
 test("fight_mode_has_no_reset", () => {

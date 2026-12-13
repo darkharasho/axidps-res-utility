@@ -23,6 +23,7 @@
   .c .t { font-variant-numeric: tabular-nums; }
   .c .sv { margin-left: 10px; }
   .empty { color: var(--dim); padding: 4px 2px; }
+  .note { color: var(--dim); padding: 6px 2px 0; margin: 0; }
   .foot { padding: 6px 2px 0; color: var(--dim); }
   .foot a { cursor: pointer; color: var(--accent); margin-left: 8px; }
   .foot a:first-child { margin-left: 0; }
@@ -55,8 +56,16 @@
   function render() {
     if (!ok) return;
     const v = T.view(Date.now(), mode());
+    // During a fight only your own row shows; everyone else's waits until it ends.
+    const fighting = T.fighting();
+    if (fighting) v.groups = v.groups.map(g => ({...g, rows: g.rows.filter(r => r.me)})).filter(g => g.rows.length);
+    const note = fighting ? `<p class="note">Everyone else shows when the fight ends.</p>` : "";
     setStatus(mode() === "session" ? "Session" : "");
-    if (!v.groups.length) { confirming = false; set(`<p class="empty">No res skills cast yet.</p>`); return; }
+    if (!v.groups.length) {
+      confirming = false;
+      set(fighting ? note : `<p class="empty">No res skills cast yet.</p>`);
+      return;
+    }
     let html = `<div class="r hd"><span class="n">Res skill</span><span class="v">Cast</span><span class="v">Hit</span>` +
       `<span class="v">Saved</span><span class="v">Saved/cast</span></div>`;
     for (const g of v.groups) {
@@ -69,7 +78,7 @@
         if (isOpen) html += `<div class="cs">` + r.casts.map(castLine).join("") + `</div>`;
       }
     }
-    set(html + footer());
+    set(html + note + footer());
   }
 
   let lastStatus = null;

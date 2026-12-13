@@ -313,7 +313,11 @@
       return {groups};
     }
 
-    return {push, squad, fight, reset, view};
+    // Whether a fight is going on. Other players' rows wait until it ends (AxiDPS tenets: no one
+    // else's cooldowns during a fight, and a cast list would give them away).
+    const fighting = () => fightActive;
+
+    return {push, squad, fight, reset, view, fighting};
   }
 
   const api = {create};

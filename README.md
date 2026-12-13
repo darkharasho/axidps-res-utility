@@ -17,7 +17,10 @@ One window, **Res Utility**, grouped by skill under its icon, one row per squad 
 | **Saved** | Of those, how many stayed up (see below). |
 | **Saved/cast** | Saved divided by Cast. Rows are sorted by it. |
 
-Your own row reads **You** and is highlighted. Click a row to list its casts: when each one went
+Your own row reads **You** and is highlighted. During a fight only your own row shows; everyone
+else's rows and casts appear when the fight ends. Res skills have long recharges, so a live list
+of who cast when would amount to their cooldowns, which the [AxiDPS
+tenets](https://github.com/darkharasho/axidps/blob/main/docs/tenets.md) keep out of a fight. Click a row to list its casts: when each one went
 out, who it hit and who it saved. Click again to fold it. Players who cast none of the three
 aren't listed.
 
@@ -54,15 +57,14 @@ per cast.
   mates out of your range aren't seen, and if AxiDPS falls behind for a moment the events it
   skipped aren't counted.
 
-## Why it needs `combat`, `squad` and `fight-live`
+## Why it needs `combat`, `squad` and `fight`
 
 - `combat` (shown as "Reads combat events involving your squad (hits, heals, boons, casts)"): the
   casts, buffs and downed/up changes it counts. It never includes positions.
 - `squad` (basic): who is in your squad, their names, and who is downed right now, so a window
   opened mid-fight knows who is down.
-- `fight-live` (needs verification): when the current or last fight started and ended, as it
-  happens, so **Fight** view is right even if the window was closed during it and lines up with
-  the combat events. Needs axidps 1.5.0 or later.
+- `fight` (basic): when the current or last fight started and ended, so **Fight** view is right
+  even if the window was closed during it.
 
 Nothing goes over the network. The plugin stores nothing but its settings.
 

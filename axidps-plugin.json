@@ -1,7 +1,7 @@
 {
   "id": "darkharasho.res-utility",
   "name": "Res Utility",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "author": "darkharasho",
   "api": 1,
   "permissions": ["combat", "squad", "fight"],

@@ -345,3 +345,23 @@ test("squad_feed_first_then_fight_feed_places_the_earlier_start", () => {
   t.push(batch([cast(812000, 3, 14419), st(813000, 2, "up"), tick(819000)]), NOW + 3000);
   assert.deepStrictEqual(nums(rowOf(t.view(NOW + 3000, "fight"), "banner", ":Bo.3")), [1, 1, 1]);
 });
+
+test("late_fight_feed_does_not_flip_a_live_fight", () => {
+  const t = Tally.create();
+  t.push(batch([tick(10000)]), 0);
+  t.squad(SQ(false), 0);
+  t.squad(SQ(true), 1000);
+  assert.strictEqual(t.fighting(), true);
+  // The plain fight feed is 3 s behind: it still says the last fight.
+  t.fight({live: "last", fight: {duration_ms: 20000}}, 1500);
+  t.fight({live: "last", fight: {duration_ms: 20000}}, 3500);
+  assert.strictEqual(t.fighting(), true, "a late 'last' does not end the live fight");
+  t.squad(SQ(false), 5000);
+  assert.strictEqual(t.fighting(), false);
+  // ...and a late 'fight' after the squad feed said it ended does not start it again.
+  t.fight({live: "fight", fight: {duration_ms: 5000}}, 6000);
+  assert.strictEqual(t.fighting(), false, "a late 'fight' does not reopen an ended fight");
+  // Well after a change the fight feed is the newer news (the window was closed meanwhile).
+  t.fight({live: "fight", fight: {duration_ms: 1000}}, 20000);
+  assert.strictEqual(t.fighting(), true);
+});

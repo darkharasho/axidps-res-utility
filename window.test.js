@@ -128,7 +128,19 @@ test("session_reset_confirms", () => {
   p.press({act: "reset"});
   p.press({act: "confirm"});
   assert.ok(!p.out.innerHTML.includes("Battle Standard"), p.out.innerHTML);
-  assert.ok(p.out.innerHTML.includes("Everyone else shows when the fight ends."), "still in the fight");
+  assert.ok(p.out.innerHTML.includes("No res skills cast yet."), "nothing to hide, fight or not");
+  assert.ok(!p.out.innerHTML.includes("Everyone else shows"), p.out.innerHTML);
+});
+
+test("a_fight_with_no_casts_says_so_without_the_note", () => {
+  const p = load({});
+  p.start();
+  p.emit("squad", SQ(false));
+  p.emit("combat", {agents: AG, skills: {}, missed: 0, events: [{seq: 0, t: 500, type: "strike", src: 1, dst: 9, skill: 1, value: 1}]});
+  const before = p.out.innerHTML;
+  p.emit("squad", SQ(true));
+  assert.strictEqual(p.out.innerHTML, before, "fight start alone changes nothing");
+  assert.ok(before.includes("No res skills cast yet."), before);
 });
 
 // Ann plants a Battle Standard too.

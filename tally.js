@@ -47,6 +47,12 @@
     // them in, so they wait in pendingStart/pendingEnd.
     let fightStart = null, fightEnd = null, pendingStart = null, pendingEnd = null;
     let fightActive = false, lastSeq = 0;
+    // The squad feed's fight flag as last seen (null: not seen yet) and when it last changed. It
+    // is live; the fight feed reaches a plain `fight` plugin 3 s late, so for LATE_MS after the
+    // flag changes, a fight feed that disagrees is old news. Later on the fight feed is the
+    // newer one (the window was closed and the squad feed stopped).
+    let squadLive = null, squadAt = -Infinity;
+    const LATE_MS = 4000;
     let lastSquadStrike = null;         // t of the last strike between the squad and someone outside it
 
     const coreNow = local => lastT + Math.max(0, local - localAt);
@@ -230,6 +236,8 @@
 
     // The squad feed's fight flag, seen live while the window is open.
     function squadFight(active, local) {
+      if (squadLive !== null && active !== squadLive) squadAt = local;
+      squadLive = active;
       if (active && !fightActive) place(local, null);
       else if (!active && fightActive) endNow(local);
       fightActive = active;
@@ -242,6 +250,9 @@
     function fight(feed, local) {
       if (!feed || typeof feed !== "object") return;
       const live = feed.live || feed.state;
+      // A late feed from before the squad feed's news: the fight it is about has already started
+      // (or ended). Taking it would flip the window between fighting and not every update.
+      if (squadLive !== null && local - squadAt < LATE_MS && squadLive !== (live === "fight")) return;
       if (live === "fight") {
         if (feed.past != null) return;
         const ms = feed.fight && typeof feed.fight.duration_ms === "number" ? Math.max(0, feed.fight.duration_ms) : 0;
@@ -281,6 +292,7 @@
       downSince.clear(); stateAt.clear(); lastUp.clear(); iolOn.clear();
       fightStart = fightEnd = pendingStart = pendingEnd = null;
       fightActive = false; lastSeq = 0; lastT = 0; seen = false; lastSquadStrike = null;
+      squadLive = null; squadAt = -Infinity;
     }
 
     const nameOf = account => (members.get(account) || {}).name || agentNames.get(account) || account;

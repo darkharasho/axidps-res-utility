@@ -22,8 +22,8 @@
   .c { display: grid; grid-template-columns: 38px 1fr; gap: 6px; padding: 1px 0; }
   .c .t { font-variant-numeric: tabular-nums; }
   .c .sv { margin-left: 10px; }
-  .empty { color: var(--dim); padding: 4px 2px; }
-  .note { color: var(--dim); padding: 6px 2px 0; margin: 0; }
+  .empty { color: var(--dim); padding: 4px 2px; margin: 0; }
+  .note { color: var(--dim); padding: 4px 2px; margin: 0; }
   .foot { padding: 6px 2px 0; color: var(--dim); }
   .foot a { cursor: pointer; color: var(--accent); margin-left: 8px; }
   .foot a:first-child { margin-left: 0; }
@@ -57,13 +57,16 @@
     if (!ok) return;
     const v = T.view(Date.now(), mode());
     // During a fight only your own row shows; everyone else's waits until it ends.
+    // The note only when it hides someone: with nothing cast at all the window says so, fight or
+    // not, so it doesn't swap lines (and height) as the fight starts and ends.
     const fighting = T.fighting();
+    const hidden = fighting && v.groups.some(g => g.rows.some(r => !r.me));
     if (fighting) v.groups = v.groups.map(g => ({...g, rows: g.rows.filter(r => r.me)})).filter(g => g.rows.length);
-    const note = fighting ? `<p class="note">Everyone else shows when the fight ends.</p>` : "";
+    const note = hidden ? `<p class="note">Everyone else shows when the fight ends.</p>` : "";
     setStatus(mode() === "session" ? "Session" : "");
     if (!v.groups.length) {
       confirming = false;
-      set(fighting ? note : `<p class="empty">No res skills cast yet.</p>`);
+      set(note || `<p class="empty">No res skills cast yet.</p>`);
       return;
     }
     let html = `<div class="r hd"><span class="n">Res skill</span><span class="v">Cast</span><span class="v">Hit</span>` +

@@ -22,6 +22,11 @@
   // A fight feed placing the running fight's start this much earlier than known corrects it.
   const EARLIER_MS = 1000;
 
+  // Hand res: Resurrect, cast in pulses of about 0.75 s while the player holds the revive. An
+  // attempt stays open this long after its latest pulse, or until its caster casts anything else.
+  const RESURRECT = 1066;
+  const HAND_MS = 3000;
+
   const DEFAULT_SKILLS = typeof module === "object" && module.exports ? require("./skills.js") : root.resSkills;
 
   // `local` arguments are the page's own clock (Date.now()); combat times are core's (`t`).
@@ -54,6 +59,18 @@
     let squadLive = null, squadAt = -Infinity;
     const LATE_MS = 4000;
     let lastSquadStrike = null;         // t of the last strike between the squad and someone outside it
+    // Downed healing: heals that landed on a squad mate while they were down, by healer account.
+    // Only healers whose heals all reach us count: you, squad mates sharing over the relay, and
+    // anyone the live feed marks heal_full. Anyone else's would be just what they gave you.
+    // Every sharer relays the heals it gives and receives, so a heal can arrive once locally and
+    // once per sharer it involves: only the healer's own copy counts (your game's for you).
+    let downHeals = [];                 // {account, t, value}, oldest first
+    const sharers = new Set();          // accounts seen relaying their own heals
+    const healFull = new Set();         // accounts the live feed marks heal_full
+    // Hand res: open attempts by caster account, and the credited revives.
+    const attempts = new Map();         // caster account -> {target: ally account or null, t}
+    let handRes = [];                   // {account, t}, oldest first
+    const outSince = new Map();         // squad account -> t they went down or died
 
     const coreNow = local => lastT + Math.max(0, local - localAt);
     const toCore = local => lastT + (local - localAt);
@@ -110,6 +127,21 @@
       return null;
     }
 
+    // A squad mate who was down or dead stood up: whoever was reviving them by hand gets one.
+    // Attempts naming them all count; with no target known, the latest open one does.
+    function handUp(ally, t) {
+      const since = outSince.get(ally);
+      outSince.delete(ally);
+      if (since == null) return;
+      const open = [...attempts].filter(([, a]) => t - a.t <= HAND_MS && a.t >= since && a.t <= t);
+      let credit = open.filter(([, a]) => a.target === ally);
+      if (!credit.length) {
+        const blind = open.filter(([, a]) => a.target == null).sort((x, y) => y[1].t - x[1].t);
+        credit = blind.slice(0, 1);
+      }
+      for (const [account] of credit) { handRes.push({account, t}); attempts.delete(account); }
+    }
+
     function standUp(ally, t) {
       const since = downSince.get(ally);
       downSince.delete(ally);
@@ -158,9 +190,31 @@
         if (e.type === "buff") buffed(e, s, ally, accountOf(agents, e.src, true));
         else buffEnded(e, s, ally);
       } else if (e.type === "cast") {
+        const caster = accountOf(agents, e.src, false);
+        if (caster) {
+          if (e.skill === RESURRECT) attempts.set(caster, {target: accountOf(agents, e.dst, false), t: e.t});
+          else attempts.delete(caster);
+        }
         const s = skillOf.get(e.skill);
         const account = s && accountOf(agents, e.src, true);
         if (account) casts.push({skill: s, account, t: e.t, hits: new Map()});
+      } else if (e.type === "heal") {
+        const healer = accountOf(agents, e.src, true);
+        const ally = accountOf(agents, e.dst, false);
+        if (!healer || !ally || !(typeof e.value === "number" && e.value > 0)) return;
+        let downed;
+        if (e.relayed) {
+          // The healer's own copy: sent by them, or by the owner of the pet that healed. Its
+          // `downed` is how they saw the target; the copy itself can land here late.
+          const src = agents[e.src];
+          if (e.sender == null || !(e.sender === e.src || (src && src.master === e.sender))) return;
+          sharers.add(healer);
+          downed = typeof e.downed === "boolean" ? e.downed : downSince.has(ally);
+        } else {
+          if (healer !== meAccount) return;
+          downed = downSince.has(ally);
+        }
+        if (downed) downHeals.push({account: healer, t: e.t, value: e.value});
       } else if (e.type === "strike") {
         const a = accountOf(agents, e.src, true), b = accountOf(agents, e.dst, true);
         if ((a == null) !== (b == null)) lastSquadStrike = e.t;
@@ -168,9 +222,9 @@
         const ally = accountOf(agents, e.src, false);
         if (!ally) return;
         stateAt.set(ally, e.t);
-        if (e.state === "down") { fell(ally, e.t); downSince.set(ally, e.t); }
-        else if (e.state === "dead") { fell(ally, e.t); downSince.delete(ally); }
-        else if (e.state === "up") standUp(ally, e.t);
+        if (e.state === "down") { fell(ally, e.t); downSince.set(ally, e.t); if (!outSince.has(ally)) outSince.set(ally, e.t); }
+        else if (e.state === "dead") { fell(ally, e.t); downSince.delete(ally); if (!outSince.has(ally)) outSince.set(ally, e.t); }
+        else if (e.state === "up") { handUp(ally, e.t); standUp(ally, e.t); }
       }
     }
 
@@ -209,6 +263,8 @@
         // Down since some time before now: casts still on their way to us may predate it.
         if (m.state === "down") { if (!downSince.has(m.account)) downSince.set(m.account, -Infinity); }
         else downSince.delete(m.account);
+        if (m.state === "down" || m.state === "dead") { if (!outSince.has(m.account)) outSince.set(m.account, -Infinity); }
+        else outSince.delete(m.account);
       }
       if (feed.fight) squadFight(!!feed.fight.active, local);
     }
@@ -249,6 +305,8 @@
     // that fight's, so it is not used.
     function fight(feed, local) {
       if (!feed || typeof feed !== "object") return;
+      if (Array.isArray(feed.players) && feed.past == null)
+        for (const p of feed.players) if (p && p.account && p.heal_full) healFull.add(p.account);
       const live = feed.live || feed.state;
       // A late feed from before the squad feed's news: the fight it is about has already started
       // (or ended). Taking it would flip the window between fighting and not every update.
@@ -284,12 +342,12 @@
     }
 
     function reset() {
-      casts = []; pending = []; sessionStart = null;
+      casts = []; pending = []; sessionStart = null; downHeals = []; handRes = [];
     }
 
     function restart() {
       reset();
-      downSince.clear(); stateAt.clear(); lastUp.clear(); iolOn.clear();
+      downSince.clear(); stateAt.clear(); lastUp.clear(); iolOn.clear(); sharers.clear(); healFull.clear(); attempts.clear(); outSince.clear();
       fightStart = fightEnd = pendingStart = pendingEnd = null;
       fightActive = false; lastSeq = 0; lastT = 0; seen = false; lastSquadStrike = null;
       squadLive = null; squadAt = -Infinity;
@@ -301,7 +359,10 @@
       const now = coreNow(local);
       const start = mode === "fight" ? fightStart : sessionStart;
       const groups = [];
-      if (start == null) return {groups};
+      if (start == null) return {groups, downed: [], hand: []};
+      // Downed healing and hand res run on past the fight's end until the next fight: squads pick
+      // up their dead once the fighting stops.
+      const inView = t => t >= start;
       const savedNow = h => h.saved === true || (h.saved === null && h.until <= now);
       for (const s of skills) {
         const rows = new Map();
@@ -322,7 +383,27 @@
         list.sort((a, b) => b.saved / b.cast - a.saved / a.cast || b.saved - a.saved || a.name.localeCompare(b.name));
         groups.push({key: s.key, name: s.name, icon: s.icon || "", rows: list});
       }
-      return {groups};
+      const counts = new Map();
+      for (const h of handRes) if (inView(h.t)) counts.set(h.account, (counts.get(h.account) || 0) + 1);
+      const hand = [...counts].map(([account, count]) => ({account, name: nameOf(account), me: account === meAccount, count}))
+        .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+      return {groups, downed: downedRows(inView, groups, hand), hand};
+    }
+
+    const knownHealer = account => account === meAccount || sharers.has(account) || healFull.has(account);
+
+    // Downed healing rows: known healers with some, largest first; then, as unknown (null),
+    // players already in the window (res casters, hand res) whose heals don't all reach us.
+    function downedRows(inView, groups, hand) {
+      const sum = new Map();
+      for (const h of downHeals) if (inView(h.t) && knownHealer(h.account)) sum.set(h.account, (sum.get(h.account) || 0) + h.value);
+      const row = (account, healing) => ({account, name: nameOf(account), me: account === meAccount, healing});
+      const known = [...sum].map(([a, v]) => row(a, v))
+        .sort((a, b) => b.healing - a.healing || a.name.localeCompare(b.name));
+      const present = new Set([...groups.flatMap(g => g.rows.map(r => r.account)), ...hand.map(r => r.account)]);
+      const unknown = [...present].filter(a => !knownHealer(a)).map(a => row(a, null))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      return known.concat(unknown);
     }
 
     // Whether a fight is going on. Other players' rows wait until it ends (AxiDPS tenets: no one

@@ -365,3 +365,150 @@ test("late_fight_feed_does_not_flip_a_live_fight", () => {
   t.fight({live: "fight", fight: {duration_ms: 1000}}, 20000);
   assert.strictEqual(t.fighting(), true);
 });
+
+// Downed healing: heals that land on a squad mate while they are down.
+const heal = (t, src, dst, value) => ev({t, type: "heal", src, dst, skill: 5, value, barrier: 0});
+// A copy relayed by `sender`, who saw `dst` downed or not.
+const rheal = (t, sender, src, dst, value, downed = true) => ev({t, type: "heal", src, dst, skill: 5, value, barrier: 0, relayed: true, sender, downed});
+const downedOf = (v, account) => v.downed.find(r => r.account === account);
+
+test("downed healing counts heals on a downed squad mate", () => {
+  const t = run([st(0, 2, "down"), heal(500, 1, 2, 500), st(1000, 2, "up"), tick(2000)]);
+  const v = t.view(0, "session");
+  assert.deepStrictEqual(v.downed.map(r => [r.account, r.me, r.healing, r.name]), [[":Me.1", true, 500, "Me"]]);
+});
+
+test("heal on an up player is not downed healing", () => {
+  const t = run([heal(100, 1, 2, 300), st(200, 2, "down"), st(300, 2, "up"), heal(400, 1, 2, 300), tick(2000)]);
+  assert.deepStrictEqual(t.view(0, "session").downed, []);
+});
+
+test("pet heals count for the owner", () => {
+  const t = run([st(0, 2, "down"), rheal(500, 3, 30, 2, 700), tick(2000)]);
+  assert.strictEqual(downedOf(t.view(0, "session"), ":Bo.3").healing, 700);
+});
+
+test("unknown healer shows null", () => {
+  const t = run([st(0, 2, "down"), cast(100, 2, 14419), st(200, 3, "down"), heal(300, 1, 3, 400), tick(2000)]);
+  const v = t.view(0, "session");
+  assert.strictEqual(downedOf(v, ":Ann.2").healing, null);
+  assert.strictEqual(downedOf(v, ":Me.1").healing, 400);
+  assert.deepStrictEqual(v.downed.map(r => r.account), [":Me.1", ":Ann.2"], "known first, unknown last");
+  // Someone unknown who did nothing res-related gets no row.
+  assert.strictEqual(downedOf(v, ":Cy.4"), undefined);
+});
+
+test("heal_full from the live feed makes a healer known", () => {
+  const t = Tally.create();
+  t.push(batch([tick(0)]), 0);
+  t.fight({live: "fight", fight: {duration_ms: 0}, players: [{account: ":Cy.4", heal_full: true}]}, 0);
+  // Cy shares but hasn't healed a downed squad mate: known, so no "—" row for her banner.
+  t.push(batch([cast(300, 4, 14419), tick(2000)]), 0);
+  assert.strictEqual(downedOf(t.view(0, "session"), ":Cy.4"), undefined);
+});
+
+test("reset clears downed healing", () => {
+  const t = run([st(0, 2, "down"), heal(500, 1, 2, 500), tick(2000)]);
+  t.reset();
+  assert.deepStrictEqual(t.view(0, "session").downed, []);
+});
+
+// Hand res: Resurrect (1066) pulses; one counts when the ally stands up during the attempt.
+const castAt = (t, src, dst, skill) => ev({t, type: "cast", src, dst, skill});
+const handOf = (v, account) => (v.hand.find(r => r.account === account) || {}).count || 0;
+
+test("hand res counts when the ally stands up during the cast", () => {
+  const t = run([st(0, 2, "down"), castAt(1000, 1, 2, 1066), castAt(1750, 1, 2, 1066), castAt(2500, 1, 2, 1066), st(3000, 2, "up"), tick(9000)]);
+  const v = t.view(0, "session");
+  assert.deepStrictEqual(v.hand.map(r => [r.account, r.me, r.count, r.name]), [[":Me.1", true, 1, "Me"]]);
+});
+
+test("a hand res closed by another cast does not count", () => {
+  const t = run([st(0, 2, "down"), castAt(1000, 1, 2, 1066), castAt(1500, 1, 0, 5), st(2000, 2, "up"), tick(9000)]);
+  assert.strictEqual(handOf(t.view(0, "session"), ":Me.1"), 0);
+});
+
+test("hand res from dead counts", () => {
+  const t = run([st(0, 2, "down"), st(500, 2, "dead"), castAt(1000, 1, 2, 1066), st(1600, 2, "up"), tick(9000)]);
+  assert.strictEqual(handOf(t.view(0, "session"), ":Me.1"), 1);
+});
+
+test("two revivers on one ally both count", () => {
+  const t = run([st(0, 2, "down"), castAt(1000, 1, 2, 1066), castAt(1100, 3, 2, 1066), st(1600, 2, "up"), tick(9000)]);
+  const v = t.view(0, "session");
+  assert.deepStrictEqual([handOf(v, ":Me.1"), handOf(v, ":Bo.3")], [1, 1]);
+});
+
+test("reviving someone else is not credited for this ally", () => {
+  const t = run([st(0, 2, "down"), st(0, 4, "down"), castAt(1000, 1, 4, 1066), st(1600, 2, "up"), tick(9000)]);
+  assert.strictEqual(handOf(t.view(0, "session"), ":Me.1"), 0);
+});
+
+test("no dst: credited to the latest open attempt", () => {
+  const t = run([st(0, 2, "down"), castAt(1000, 1, 0, 1066), castAt(1200, 3, 0, 1066), st(1600, 2, "up"), tick(9000)]);
+  const v = t.view(0, "session");
+  assert.deepStrictEqual([handOf(v, ":Me.1"), handOf(v, ":Bo.3")], [0, 1]);
+});
+
+test("attempt expires after HAND_MS", () => {
+  const t = run([st(0, 2, "down"), castAt(1000, 1, 2, 1066), st(1000 + 3001, 2, "up"), tick(9000)]);
+  assert.strictEqual(handOf(t.view(0, "session"), ":Me.1"), 0);
+});
+
+test("standing up without being down is not a hand res", () => {
+  const t = run([castAt(1000, 1, 2, 1066), st(1500, 2, "up"), tick(9000)]);
+  assert.deepStrictEqual(t.view(0, "session").hand, []);
+});
+
+test("reset clears hand res", () => {
+  const t = run([st(0, 2, "down"), castAt(1000, 1, 2, 1066), st(1600, 2, "up"), tick(9000)]);
+  t.reset();
+  assert.deepStrictEqual(t.view(0, "session").hand, []);
+});
+
+test("a sharer's heal on you counts once, not per copy", () => {
+  // Ann shares: your game reports her heal on you, and she relays it too.
+  const t = run([st(0, 1, "down"), heal(500, 2, 1, 1000), rheal(500, 2, 2, 1, 1000), tick(2000)]);
+  assert.strictEqual(downedOf(t.view(0, "session"), ":Ann.2").healing, 1000);
+});
+
+test("your heal on a downed sharer counts once", () => {
+  const t = run([st(0, 2, "down"), heal(500, 1, 2, 1000), rheal(500, 2, 1, 2, 1000), tick(2000)]);
+  assert.strictEqual(downedOf(t.view(0, "session"), ":Me.1").healing, 1000);
+});
+
+test("a heal between two sharers counts once", () => {
+  const t = run([st(0, 3, "down"), rheal(500, 2, 2, 3, 1000), rheal(500, 3, 2, 3, 1000), tick(2000)]);
+  assert.strictEqual(downedOf(t.view(0, "session"), ":Ann.2").healing, 1000);
+});
+
+test("healing a sharer doesn't make a non-sharer known", () => {
+  // Cy doesn't share; Bo does, and relays Cy's heal on him.
+  const t = run([cast(100, 4, 14419), st(200, 3, "down"), rheal(300, 3, 4, 3, 800), tick(2000)]);
+  assert.strictEqual(downedOf(t.view(0, "session"), ":Cy.4").healing, null);
+});
+
+test("a relayed heal goes by the sender's downed flag", () => {
+  // The copy lands after Bo went down here, but Ann healed him while he was up; then one that
+  // was on a downed Bo arrives after he stood up here.
+  const t = run([rheal(100, 2, 2, 3, 600, false), st(50, 3, "down"), st(150, 3, "up"), rheal(200, 2, 2, 3, 400, true), tick(2000)]);
+  assert.strictEqual(downedOf(t.view(0, "session"), ":Ann.2").healing, 400);
+});
+
+test("a relayed copy with no sender is never counted", () => {
+  // From an AxiDPS too old to say who sent it: can't tell copies apart.
+  const t = run([st(0, 2, "down"), ev({t: 500, type: "heal", src: 3, dst: 2, skill: 5, value: 900, barrier: 0, relayed: true}), cast(600, 3, 14419), tick(2000)]);
+  assert.strictEqual(downedOf(t.view(0, "session"), ":Bo.3").healing, null);
+});
+
+test("fight view keeps revives and downed heals after the fight ends", () => {
+  const t = Tally.create();
+  t.push(batch([tick(0)]), 0);
+  t.squad({members: [member(":Me.1", "Me", {me: true}), member(":Ann.2", "Ann")], commander: null, fight: {active: true}}, 0);
+  t.push(batch([tick(1000)]), 1000);
+  t.squad({members: [member(":Me.1", "Me", {me: true}), member(":Ann.2", "Ann")], commander: null, fight: {active: false}}, 2000);
+  t.push(batch([st(2500, 2, "down"), heal(2600, 1, 2, 500), castAt(3000, 1, 2, 1066), st(3500, 2, "up"), tick(4000)]), 4000);
+  const v = t.view(4000, "fight");
+  assert.strictEqual(downedOf(v, ":Me.1").healing, 500);
+  assert.strictEqual(handOf(v, ":Me.1"), 1);
+});

@@ -8,6 +8,8 @@
   .r { display: grid; grid-template-columns: minmax(0, 1fr) 34px 30px 40px 58px; gap: 4px; align-items: center;
     height: calc(var(--rh) - 4px); padding: 0 2px; border-radius: var(--rs); }
   .r .v { font-variant-numeric: tabular-nums; text-align: right; }
+  .r.two { grid-template-columns: minmax(0, 1fr) 58px; }
+  .r.two.me .n { color: var(--title); font-weight: 600; }
   .r .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .hd { color: var(--dim); font-size: .9em; }
   .hd .v { color: var(--dim); }
@@ -59,17 +61,23 @@
     // During a fight only your own row shows; everyone else's waits until it ends.
     // The note only when it hides someone: with nothing cast at all the window says so, fight or
     // not, so it doesn't swap lines (and height) as the fight starts and ends.
+    // Downed healing shows live for everyone, but an unknown ("—") row only says someone is in
+    // the window (cast a res skill), so other people's wait like the rest.
     const fighting = T.fighting();
-    const hidden = fighting && v.groups.some(g => g.rows.some(r => !r.me));
-    if (fighting) v.groups = v.groups.map(g => ({...g, rows: g.rows.filter(r => r.me)})).filter(g => g.rows.length);
+    const hidden = fighting && (v.groups.some(g => g.rows.some(r => !r.me)) || v.hand.some(r => !r.me));
+    if (fighting) {
+      v.groups = v.groups.map(g => ({...g, rows: g.rows.filter(r => r.me)})).filter(g => g.rows.length);
+      v.hand = v.hand.filter(r => r.me);
+      v.downed = v.downed.filter(r => r.me || r.healing != null);
+    }
     const note = hidden ? `<p class="note">Everyone else shows when the fight ends.</p>` : "";
     setStatus(mode() === "session" ? "Session" : "");
-    if (!v.groups.length) {
+    if (!v.groups.length && !v.downed.length && !v.hand.length) {
       confirming = false;
       set(note || `<p class="empty">No res skills cast yet.</p>`);
       return;
     }
-    let html = `<div class="r hd"><span class="n">Res skill</span><span class="v">Cast</span><span class="v">Hit</span>` +
+    let html = !v.groups.length ? "" : `<div class="r hd"><span class="n">Res skill</span><span class="v">Cast</span><span class="v">Hit</span>` +
       `<span class="v">Saved</span><span class="v">Saved/cast</span></div>`;
     for (const g of v.groups) {
       html += `<div class="g">${g.icon ? `<img src="${esc(g.icon)}" alt="">` : ""}${esc(g.name)}</div>`;
@@ -80,6 +88,16 @@
           `<span class="v">${r.saved}</span><span class="v">${esc(r.perCast)}</span></div>`;
         if (isOpen) html += `<div class="cs">` + r.casts.map(castLine).join("") + `</div>`;
       }
+    }
+    const two = (r, value, title) => `<div class="r two${r.me ? " me" : ""}"><span class="n">${esc(r.me ? "You" : r.name)}</span>` +
+      `<span class="v"${title ? ` title="${esc(title)}"` : ""}>${esc(value)}</span></div>`;
+    if (v.downed.length) {
+      html += `<div class="g">Downed healing</div>`;
+      for (const r of v.downed) html += r.healing == null ? two(r, "—", "Doesn't share heals") : two(r, axidps.fmt(r.healing));
+    }
+    if (v.hand.length) {
+      html += `<div class="g">Hand res</div>`;
+      for (const r of v.hand) html += two(r, r.count);
     }
     set(html + note + footer());
   }

@@ -18,6 +18,7 @@ function load(stored, extra = {}) {
     ready(f) { readyFn = f; },
     events: ["combat", "squad", "fight"],
     esc: s => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;"),
+    fmt: n => n >= 1000 ? (n / 1000).toFixed(1) + "k" : String(n),
     clock: ms => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, "0")}`,
     settings: {get: () => JSON.parse(JSON.stringify(settings)), set(o) { settings = o; }},
     window: {setStatus() {}},
@@ -187,4 +188,48 @@ test("needs_newer_axidps", () => {
   const p = load({}, {axidps: {events: ["fight"]}});
   p.start();
   assert.ok(p.out.innerHTML.includes("Needs a newer AxiDPS."), p.out.innerHTML);
+});
+
+// Ann (sharing over the relay) heals Me while Me is down, mid-fight.
+const ANN_DOWN_HEAL = {agents: AG, skills: {}, missed: 0, events: [
+  {seq: 10, t: 10000, type: "state", src: 1, dst: 0, state: "down"},
+  {seq: 11, t: 10500, type: "heal", src: 2, dst: 1, skill: 5, value: 2400, barrier: 0, relayed: true, sender: 2, downed: true}]};
+// Ann revives Me by hand mid-fight.
+const ANN_HAND = {agents: AG, skills: {}, missed: 0, events: [
+  {seq: 20, t: 20000, type: "state", src: 1, dst: 0, state: "down"},
+  {seq: 21, t: 20500, type: "cast", src: 2, dst: 1, skill: 1066},
+  {seq: 22, t: 21000, type: "state", src: 1, dst: 0, state: "up"}]};
+
+test("downed_healing_shows_everyone_during_a_fight", () => {
+  const p = fought();
+  p.emit("combat", ANN_DOWN_HEAL);
+  const h = p.out.innerHTML;
+  assert.ok(h.includes("Downed healing"), h);
+  assert.ok(h.includes(">Ann<") && h.includes(">2.4k<"), "Ann's downed healing shows live: " + h);
+  assert.ok(!h.includes("Everyone else shows"), "nothing hidden: " + h);
+});
+
+test("hand_res_waits_for_the_fight_to_end", () => {
+  const p = fought();
+  p.emit("combat", ANN_HAND);
+  let h = p.out.innerHTML;
+  assert.ok(!h.includes("Hand res"), "Ann's hand res hidden in the fight: " + h);
+  assert.ok(h.includes("Everyone else shows when the fight ends."), h);
+  p.emit("squad", SQ(false));
+  h = p.out.innerHTML;
+  assert.ok(h.includes("Hand res") && h.includes(">Ann<"), h);
+});
+
+test("unknown_downed_healing_shows_a_dash", () => {
+  const p = fought();
+  p.emit("combat", ANN_CAST);
+  p.emit("squad", SQ(false));
+  const h = p.out.innerHTML;
+  assert.ok(/Downed healing[\s\S]*>Ann<[\s\S]*>—</.test(h), h);
+});
+
+test("unknown_dash_rows_of_others_wait_for_the_fight_to_end", () => {
+  const p = fought();
+  p.emit("combat", ANN_CAST);
+  assert.ok(!p.out.innerHTML.includes(">Ann<"), p.out.innerHTML);
 });

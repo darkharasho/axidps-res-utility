@@ -27,6 +27,8 @@ function feed() {
   const iol = (from, to, dt = 200) => e(dt, {type: "buff", src: from, dst: to, skill: 10346, duration: 3000});
   const strike = dt => e(dt, {type: "strike", src: 1, dst: 99, skill: 1, value: 900});
   const gap = () => strike(7000);
+  const heal = (from, to, value, relayed, dt = 300) => e(dt, Object.assign({type: "heal", src: from, dst: to, skill: 5, value, barrier: 0}, relayed ? {relayed: true, sender: from, downed: true} : {}));
+  const pulse = (who, to, dt = 750) => e(dt, {type: "cast", src: who, dst: to, skill: 1066});
   // Rin: three banners, five stand-ups, four of them stay up.
   down(4); down(5); down(6); cast(1, 14419); up(4, 900); up(5, 300); up(6, 300); gap();
   down(3); down(8); cast(1, 14419); up(3, 1200); up(8, 200); down(8, 2000); gap();
@@ -39,6 +41,11 @@ function feed() {
   down(3); cast(8, 10244); iol(8, 3); down(3, 1200); gap();
   // Bex: Spirit of Nature twice, two stand-ups.
   down(1); down(5); cast(40, 12601); up(1, 1200); up(5, 200); gap(); cast(40, 12601); gap();
+  // Downed healing: Rin (you) and Jo (sharing over the relay) heal a downed Ash; Tov revives him by hand.
+  down(6); heal(1, 6, 3200); heal(2, 6, 5400, true); pulse(5, 6); heal(1, 6, 2100); pulse(5, 6); pulse(5, 6); up(6, 300); gap();
+  // Rin revives Cal from dead, and Tov picks up Mira.
+  down(8); e(500, {type: "state", src: 8, state: "dead"}); pulse(1, 8); pulse(1, 8); pulse(1, 8); up(8, 400); gap();
+  down(4); heal(2, 4, 1800, true); pulse(5, 4); pulse(5, 4); up(4, 300); gap();
   return {members, batch: {agents: ag, skills: {10346: "Illusion of Life"}, missed: 0, events: ev}};
 }
 
@@ -48,6 +55,7 @@ let SETTINGS = {show: "Fight"};
 window.axidps = {on(t, f) { (H[t] = H[t] || []).push(f); },
   ready(f) { setTimeout(() => { f({plugin: "darkharasho.res-utility", window: "board", api: 1, permissions: []}); run(); }, 0); },
   events: ["combat", "squad", "fight"], esc: s => String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"})[c]),
+  fmt: n => n >= 1e6 ? (n / 1e6).toFixed(2) + "M" : n >= 1e4 ? (n / 1e3).toFixed(1) + "k" : n.toLocaleString("en-US"),
   clock: ms => { const s = Math.floor(ms / 1000); return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0"); },
   settings: {get: () => SETTINGS, set(o) { SETTINGS = o; }}, window: {setStatus() {}}};
 const emit = (t, v) => (H[t] || []).forEach(f => f(v));

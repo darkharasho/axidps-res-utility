@@ -409,3 +409,56 @@ test("reset clears downed healing", () => {
   t.reset();
   assert.deepStrictEqual(t.view(0, "session").downed, []);
 });
+
+// Hand res: Resurrect (1066) pulses; one counts when the ally stands up during the attempt.
+const castAt = (t, src, dst, skill) => ev({t, type: "cast", src, dst, skill});
+const handOf = (v, account) => (v.hand.find(r => r.account === account) || {}).count || 0;
+
+test("hand res counts when the ally stands up during the cast", () => {
+  const t = run([st(0, 2, "down"), castAt(1000, 1, 2, 1066), castAt(1750, 1, 2, 1066), castAt(2500, 1, 2, 1066), st(3000, 2, "up"), tick(9000)]);
+  const v = t.view(0, "session");
+  assert.deepStrictEqual(v.hand.map(r => [r.account, r.me, r.count, r.name]), [[":Me.1", true, 1, "Me"]]);
+});
+
+test("a hand res closed by another cast does not count", () => {
+  const t = run([st(0, 2, "down"), castAt(1000, 1, 2, 1066), castAt(1500, 1, 0, 5), st(2000, 2, "up"), tick(9000)]);
+  assert.strictEqual(handOf(t.view(0, "session"), ":Me.1"), 0);
+});
+
+test("hand res from dead counts", () => {
+  const t = run([st(0, 2, "down"), st(500, 2, "dead"), castAt(1000, 1, 2, 1066), st(1600, 2, "up"), tick(9000)]);
+  assert.strictEqual(handOf(t.view(0, "session"), ":Me.1"), 1);
+});
+
+test("two revivers on one ally both count", () => {
+  const t = run([st(0, 2, "down"), castAt(1000, 1, 2, 1066), castAt(1100, 3, 2, 1066), st(1600, 2, "up"), tick(9000)]);
+  const v = t.view(0, "session");
+  assert.deepStrictEqual([handOf(v, ":Me.1"), handOf(v, ":Bo.3")], [1, 1]);
+});
+
+test("reviving someone else is not credited for this ally", () => {
+  const t = run([st(0, 2, "down"), st(0, 4, "down"), castAt(1000, 1, 4, 1066), st(1600, 2, "up"), tick(9000)]);
+  assert.strictEqual(handOf(t.view(0, "session"), ":Me.1"), 0);
+});
+
+test("no dst: credited to the latest open attempt", () => {
+  const t = run([st(0, 2, "down"), castAt(1000, 1, 0, 1066), castAt(1200, 3, 0, 1066), st(1600, 2, "up"), tick(9000)]);
+  const v = t.view(0, "session");
+  assert.deepStrictEqual([handOf(v, ":Me.1"), handOf(v, ":Bo.3")], [0, 1]);
+});
+
+test("attempt expires after HAND_MS", () => {
+  const t = run([st(0, 2, "down"), castAt(1000, 1, 2, 1066), st(1000 + 3001, 2, "up"), tick(9000)]);
+  assert.strictEqual(handOf(t.view(0, "session"), ":Me.1"), 0);
+});
+
+test("standing up without being down is not a hand res", () => {
+  const t = run([castAt(1000, 1, 2, 1066), st(1500, 2, "up"), tick(9000)]);
+  assert.deepStrictEqual(t.view(0, "session").hand, []);
+});
+
+test("reset clears hand res", () => {
+  const t = run([st(0, 2, "down"), castAt(1000, 1, 2, 1066), st(1600, 2, "up"), tick(9000)]);
+  t.reset();
+  assert.deepStrictEqual(t.view(0, "session").hand, []);
+});

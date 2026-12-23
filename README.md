@@ -28,10 +28,14 @@ Under the res skills, two more sections:
 
 - **Downed healing:** healing and barrier each player put on downed squad mates, largest first.
   It shows live, fight or not. Only players whose heals all reach you are counted: you, and squad
-  mates sharing their heals over the AxiDPS relay. Anyone else already in the window shows **—**
-  (their heals don't reach you, so a number would only be what they gave you).
+  mates sharing their heals over the AxiDPS relay (AxiDPS 1.7.9 or later on your side). Anyone else
+  already in the window shows **—** (their heals don't reach you, so a number would only be what
+  they gave you).
 - **Hand res:** how many times each player revived a downed or dead squad mate by hand. Like the
   res skills, only your own row shows during a fight; everyone else's appears when it ends.
+
+In **Fight** view, Downed healing and Hand res keep counting after the fight ends, until the next
+one starts, since squads pick up their dead once the fighting stops.
 
 ### Settings
 
@@ -53,7 +57,9 @@ The combat feed has no positions, so a cast is matched to the squad mates it hel
 
 A **hand res** counts when a downed or dead squad mate stands up while someone is reviving them
 (the game's Resurrect, which names who is being revived). Two players reviving the same squad
-mate both get one. Stopping to cast anything else ends the attempt.
+mate both get one. Stopping to cast anything else ends the attempt, and so does 3 s without a
+Resurrect pulse. Someone who walks off a revive without casting can still get one if the squad
+mate stands up within those 3 s.
 
 Each stand-up counts for at most one res skill cast. Illusion of Life's buff wins when it explains the
 stand-up; otherwise the most recent res cast in the window gets it. Each squad mate counts once

@@ -27,7 +27,7 @@ function feed() {
   const iol = (from, to, dt = 200) => e(dt, {type: "buff", src: from, dst: to, skill: 10346, duration: 3000});
   const strike = dt => e(dt, {type: "strike", src: 1, dst: 99, skill: 1, value: 900});
   const gap = () => strike(7000);
-  const heal = (from, to, value, relayed, dt = 300) => e(dt, Object.assign({type: "heal", src: from, dst: to, skill: 5, value, barrier: 0}, relayed ? {relayed: true} : {}));
+  const heal = (from, to, value, relayed, dt = 300) => e(dt, Object.assign({type: "heal", src: from, dst: to, skill: 5, value, barrier: 0}, relayed ? {relayed: true, sender: from, downed: true} : {}));
   const pulse = (who, to, dt = 750) => e(dt, {type: "cast", src: who, dst: to, skill: 1066});
   // Rin: three banners, five stand-ups, four of them stay up.
   down(4); down(5); down(6); cast(1, 14419); up(4, 900); up(5, 300); up(6, 300); gap();

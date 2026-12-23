@@ -62,13 +62,15 @@
     // Downed healing: heals that landed on a squad mate while they were down, by healer account.
     // Only healers whose heals all reach us count: you, squad mates sharing over the relay, and
     // anyone the live feed marks heal_full. Anyone else's would be just what they gave you.
+    // Every sharer relays the heals it gives and receives, so a heal can arrive once locally and
+    // once per sharer it involves: only the healer's own copy counts (your game's for you).
     let downHeals = [];                 // {account, t, value}, oldest first
-    const relayers = new Set();
+    const sharers = new Set();          // accounts seen relaying their own heals
+    const healFull = new Set();         // accounts the live feed marks heal_full
     // Hand res: open attempts by caster account, and the credited revives.
     const attempts = new Map();         // caster account -> {target: ally account or null, t}
     let handRes = [];                   // {account, t}, oldest first
-    const outSince = new Map();         // squad account -> t they went down or died         // accounts seen sending relayed heals
-    const healFull = new Set();         // accounts the live feed marks heal_full
+    const outSince = new Map();         // squad account -> t they went down or died
 
     const coreNow = local => lastT + Math.max(0, local - localAt);
     const toCore = local => lastT + (local - localAt);
@@ -198,11 +200,21 @@
         if (account) casts.push({skill: s, account, t: e.t, hits: new Map()});
       } else if (e.type === "heal") {
         const healer = accountOf(agents, e.src, true);
-        if (!healer) return;
-        if (e.relayed) relayers.add(healer);
         const ally = accountOf(agents, e.dst, false);
-        if (ally && downSince.has(ally) && typeof e.value === "number" && e.value > 0)
-          downHeals.push({account: healer, t: e.t, value: e.value});
+        if (!healer || !ally || !(typeof e.value === "number" && e.value > 0)) return;
+        let downed;
+        if (e.relayed) {
+          // The healer's own copy: sent by them, or by the owner of the pet that healed. Its
+          // `downed` is how they saw the target; the copy itself can land here late.
+          const src = agents[e.src];
+          if (e.sender == null || !(e.sender === e.src || (src && src.master === e.sender))) return;
+          sharers.add(healer);
+          downed = typeof e.downed === "boolean" ? e.downed : downSince.has(ally);
+        } else {
+          if (healer !== meAccount) return;
+          downed = downSince.has(ally);
+        }
+        if (downed) downHeals.push({account: healer, t: e.t, value: e.value});
       } else if (e.type === "strike") {
         const a = accountOf(agents, e.src, true), b = accountOf(agents, e.dst, true);
         if ((a == null) !== (b == null)) lastSquadStrike = e.t;
@@ -335,7 +347,7 @@
 
     function restart() {
       reset();
-      downSince.clear(); stateAt.clear(); lastUp.clear(); iolOn.clear(); relayers.clear(); healFull.clear(); attempts.clear(); outSince.clear();
+      downSince.clear(); stateAt.clear(); lastUp.clear(); iolOn.clear(); sharers.clear(); healFull.clear(); attempts.clear(); outSince.clear();
       fightStart = fightEnd = pendingStart = pendingEnd = null;
       fightActive = false; lastSeq = 0; lastT = 0; seen = false; lastSquadStrike = null;
       squadLive = null; squadAt = -Infinity;
@@ -348,7 +360,9 @@
       const start = mode === "fight" ? fightStart : sessionStart;
       const groups = [];
       if (start == null) return {groups, downed: [], hand: []};
-      const inView = t => t >= start && !(mode === "fight" && fightEnd != null && t > fightEnd);
+      // Downed healing and hand res run on past the fight's end until the next fight: squads pick
+      // up their dead once the fighting stops.
+      const inView = t => t >= start;
       const savedNow = h => h.saved === true || (h.saved === null && h.until <= now);
       for (const s of skills) {
         const rows = new Map();
@@ -376,7 +390,7 @@
       return {groups, downed: downedRows(inView, groups, hand), hand};
     }
 
-    const knownHealer = account => account === meAccount || relayers.has(account) || healFull.has(account);
+    const knownHealer = account => account === meAccount || sharers.has(account) || healFull.has(account);
 
     // Downed healing rows: known healers with some, largest first; then, as unknown (null),
     // players already in the window (res casters, hand res) whose heals don't all reach us.

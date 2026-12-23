@@ -193,7 +193,7 @@ test("needs_newer_axidps", () => {
 // Ann (sharing over the relay) heals Me while Me is down, mid-fight.
 const ANN_DOWN_HEAL = {agents: AG, skills: {}, missed: 0, events: [
   {seq: 10, t: 10000, type: "state", src: 1, dst: 0, state: "down"},
-  {seq: 11, t: 10500, type: "heal", src: 2, dst: 1, skill: 5, value: 2400, barrier: 0, relayed: true}]};
+  {seq: 11, t: 10500, type: "heal", src: 2, dst: 1, skill: 5, value: 2400, barrier: 0, relayed: true, sender: 2, downed: true}]};
 // Ann revives Me by hand mid-fight.
 const ANN_HAND = {agents: AG, skills: {}, missed: 0, events: [
   {seq: 20, t: 20000, type: "state", src: 1, dst: 0, state: "down"},

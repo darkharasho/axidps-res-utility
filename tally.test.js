@@ -365,3 +365,47 @@ test("late_fight_feed_does_not_flip_a_live_fight", () => {
   t.fight({live: "fight", fight: {duration_ms: 1000}}, 20000);
   assert.strictEqual(t.fighting(), true);
 });
+
+// Downed healing: heals that land on a squad mate while they are down.
+const heal = (t, src, dst, value, relayed) => ev(Object.assign({t, type: "heal", src, dst, skill: 5, value, barrier: 0}, relayed ? {relayed: true} : {}));
+const downedOf = (v, account) => v.downed.find(r => r.account === account);
+
+test("downed healing counts heals on a downed squad mate", () => {
+  const t = run([st(0, 2, "down"), heal(500, 1, 2, 500), st(1000, 2, "up"), tick(2000)]);
+  const v = t.view(0, "session");
+  assert.deepStrictEqual(v.downed.map(r => [r.account, r.me, r.healing, r.name]), [[":Me.1", true, 500, "Me"]]);
+});
+
+test("heal on an up player is not downed healing", () => {
+  const t = run([heal(100, 1, 2, 300), st(200, 2, "down"), st(300, 2, "up"), heal(400, 1, 2, 300), tick(2000)]);
+  assert.deepStrictEqual(t.view(0, "session").downed, []);
+});
+
+test("pet heals count for the owner", () => {
+  const t = run([st(0, 2, "down"), heal(500, 30, 2, 700, true), tick(2000)]);
+  assert.strictEqual(downedOf(t.view(0, "session"), ":Bo.3").healing, 700);
+});
+
+test("unknown healer shows null", () => {
+  const t = run([st(0, 2, "down"), cast(100, 2, 14419), st(200, 3, "down"), heal(300, 1, 3, 400), tick(2000)]);
+  const v = t.view(0, "session");
+  assert.strictEqual(downedOf(v, ":Ann.2").healing, null);
+  assert.strictEqual(downedOf(v, ":Me.1").healing, 400);
+  assert.deepStrictEqual(v.downed.map(r => r.account), [":Me.1", ":Ann.2"], "known first, unknown last");
+  // Someone unknown who did nothing res-related gets no row.
+  assert.strictEqual(downedOf(v, ":Cy.4"), undefined);
+});
+
+test("heal_full from the live feed makes a healer known", () => {
+  const t = Tally.create();
+  t.push(batch([tick(0)]), 0);
+  t.fight({live: "fight", fight: {duration_ms: 0}, players: [{account: ":Cy.4", heal_full: true}]}, 0);
+  t.push(batch([st(100, 2, "down"), heal(200, 4, 2, 250), cast(300, 4, 14419), tick(2000)]), 0);
+  assert.strictEqual(downedOf(t.view(0, "session"), ":Cy.4").healing, 250);
+});
+
+test("reset clears downed healing", () => {
+  const t = run([st(0, 2, "down"), heal(500, 1, 2, 500), tick(2000)]);
+  t.reset();
+  assert.deepStrictEqual(t.view(0, "session").downed, []);
+});

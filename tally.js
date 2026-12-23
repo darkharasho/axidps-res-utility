@@ -54,6 +54,12 @@
     let squadLive = null, squadAt = -Infinity;
     const LATE_MS = 4000;
     let lastSquadStrike = null;         // t of the last strike between the squad and someone outside it
+    // Downed healing: heals that landed on a squad mate while they were down, by healer account.
+    // Only healers whose heals all reach us count: you, squad mates sharing over the relay, and
+    // anyone the live feed marks heal_full. Anyone else's would be just what they gave you.
+    let downHeals = [];                 // {account, t, value}, oldest first
+    const relayers = new Set();         // accounts seen sending relayed heals
+    const healFull = new Set();         // accounts the live feed marks heal_full
 
     const coreNow = local => lastT + Math.max(0, local - localAt);
     const toCore = local => lastT + (local - localAt);
@@ -161,6 +167,13 @@
         const s = skillOf.get(e.skill);
         const account = s && accountOf(agents, e.src, true);
         if (account) casts.push({skill: s, account, t: e.t, hits: new Map()});
+      } else if (e.type === "heal") {
+        const healer = accountOf(agents, e.src, true);
+        if (!healer) return;
+        if (e.relayed) relayers.add(healer);
+        const ally = accountOf(agents, e.dst, false);
+        if (ally && downSince.has(ally) && typeof e.value === "number" && e.value > 0)
+          downHeals.push({account: healer, t: e.t, value: e.value});
       } else if (e.type === "strike") {
         const a = accountOf(agents, e.src, true), b = accountOf(agents, e.dst, true);
         if ((a == null) !== (b == null)) lastSquadStrike = e.t;
@@ -249,6 +262,8 @@
     // that fight's, so it is not used.
     function fight(feed, local) {
       if (!feed || typeof feed !== "object") return;
+      if (Array.isArray(feed.players) && feed.past == null)
+        for (const p of feed.players) if (p && p.account && p.heal_full) healFull.add(p.account);
       const live = feed.live || feed.state;
       // A late feed from before the squad feed's news: the fight it is about has already started
       // (or ended). Taking it would flip the window between fighting and not every update.
@@ -284,12 +299,12 @@
     }
 
     function reset() {
-      casts = []; pending = []; sessionStart = null;
+      casts = []; pending = []; sessionStart = null; downHeals = [];
     }
 
     function restart() {
       reset();
-      downSince.clear(); stateAt.clear(); lastUp.clear(); iolOn.clear();
+      downSince.clear(); stateAt.clear(); lastUp.clear(); iolOn.clear(); relayers.clear(); healFull.clear();
       fightStart = fightEnd = pendingStart = pendingEnd = null;
       fightActive = false; lastSeq = 0; lastT = 0; seen = false; lastSquadStrike = null;
       squadLive = null; squadAt = -Infinity;
@@ -301,7 +316,8 @@
       const now = coreNow(local);
       const start = mode === "fight" ? fightStart : sessionStart;
       const groups = [];
-      if (start == null) return {groups};
+      if (start == null) return {groups, downed: [], hand: []};
+      const inView = t => t >= start && !(mode === "fight" && fightEnd != null && t > fightEnd);
       const savedNow = h => h.saved === true || (h.saved === null && h.until <= now);
       for (const s of skills) {
         const rows = new Map();
@@ -322,7 +338,24 @@
         list.sort((a, b) => b.saved / b.cast - a.saved / a.cast || b.saved - a.saved || a.name.localeCompare(b.name));
         groups.push({key: s.key, name: s.name, icon: s.icon || "", rows: list});
       }
-      return {groups};
+      const hand = [];
+      return {groups, downed: downedRows(inView, groups, hand), hand};
+    }
+
+    const knownHealer = account => account === meAccount || relayers.has(account) || healFull.has(account);
+
+    // Downed healing rows: known healers with some, largest first; then, as unknown (null),
+    // players already in the window (res casters, hand res) whose heals don't all reach us.
+    function downedRows(inView, groups, hand) {
+      const sum = new Map();
+      for (const h of downHeals) if (inView(h.t) && knownHealer(h.account)) sum.set(h.account, (sum.get(h.account) || 0) + h.value);
+      const row = (account, healing) => ({account, name: nameOf(account), me: account === meAccount, healing});
+      const known = [...sum].map(([a, v]) => row(a, v))
+        .sort((a, b) => b.healing - a.healing || a.name.localeCompare(b.name));
+      const present = new Set([...groups.flatMap(g => g.rows.map(r => r.account)), ...hand.map(r => r.account)]);
+      const unknown = [...present].filter(a => !knownHealer(a)).map(a => row(a, null))
+        .sort((a, b) => a.name.localeCompare(b.name));
+      return known.concat(unknown);
     }
 
     // Whether a fight is going on. Other players' rows wait until it ends (AxiDPS tenets: no one

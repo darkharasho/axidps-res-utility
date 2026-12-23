@@ -15,11 +15,11 @@ test("skills_list", () => {
 
 test("manifest", () => {
   const m = require("./axidps-plugin.json");
-  assert.deepStrictEqual([m.id, m.version, m.permissions], ["darkharasho.res-utility", "0.3.1", ["combat", "squad", "fight"]]);
+  assert.deepStrictEqual([m.id, m.version, m.permissions], ["darkharasho.res-utility", "0.4.0", ["combat", "squad", "fight"]]);
   assert.strictEqual(m.network, undefined, "no network: text only");
   const w = m.windows[0];
   assert.deepStrictEqual([w.id, w.entry, w.open, w.place, w.description],
-    ["board", "window.html", false, "beside-meter", "who cast res skills and how many they saved"]);
+    ["board", "window.html", false, "beside-meter", "res skills cast and saved, downed healing and hand res"]);
   assert.deepStrictEqual(w.settings, [{key: "show", type: "choice", label: "Show", options: ["Fight", "Session"], default: "Fight"}]);
 });
 

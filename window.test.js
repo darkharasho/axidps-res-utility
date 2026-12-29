@@ -39,7 +39,7 @@ function load(stored, extra = {}) {
   for (const s of scripts) vm.runInContext(s, ctx);
   const emit = (t, v) => (H[t] || []).forEach(f => f(v));
   return {
-    out, emit, el, at(ms) { now = ms; },
+    out, emit, el, settings: () => settings, at(ms) { now = ms; },
     start() {
       readyFn({plugin: "darkharasho.res-utility", window: "board", api: 1, permissions: []});
       settings = JSON.parse(JSON.stringify(stored));
@@ -254,7 +254,7 @@ test("a_picked_fight_shows_everyone_and_says_when_it_has_nothing", () => {
   // The page clock stays at 0, where the latest event (core 9500) is: fight 1 is core 8500..9500.
   p.emit("fight", {...feed, fights: [{id: 1, end: 0, duration_ms: 1000}]});
   assert.ok(p.out.innerHTML.includes(">Ann<") && !p.out.innerHTML.includes("Everyone else"), p.out.innerHTML);
-  p.emit("fight", {...feed, fights: [{id: 1, end: -60000, duration_ms: 1000}]});
+  p.emit("fight", {...feed, past: 2, fights: [{id: 2, end: -60000, duration_ms: 1000}]});
   assert.ok(p.out.innerHTML.includes("No res numbers for this fight."), p.out.innerHTML);
 });
 
@@ -273,33 +273,50 @@ function crowd(n) {
 }
 const handRows = p => p.out.innerHTML.split("Hand res")[1].match(/class="r two( me)?"/g).length;
 
-test("a_long_list_shows_the_top_five_and_you", () => {
+test("lists_scroll_past_rows_before_scroll", () => {
   const p = crowd(12);
-  assert.strictEqual(handRows(p), 6);
-  assert.ok(p.out.innerHTML.includes('You<span class="rk">#13</span>'), p.out.innerHTML);
-  assert.ok(p.out.innerHTML.includes(">7 more<"), p.out.innerHTML);
-  p.press({list: "hand"});
+  p.emit("look", {rows: 8});
+  let h = p.out.innerHTML;
+  assert.ok(h.includes('data-scroll="hand" style="--n:8"') && h.includes("8 of 13"), h);
+  assert.strictEqual(handRows(p), 14, "everyone in the list, and your row under it");
+  assert.ok(h.includes('You<span class="rk">#13</span>'), h);
+  p.emit("look", {rows: 13});
+  h = p.out.innerHTML;
   assert.strictEqual(handRows(p), 13);
-  assert.ok(p.out.innerHTML.includes(">Show fewer<") && !p.out.innerHTML.includes("#13"), p.out.innerHTML);
-  p.press({list: "hand"});
-  assert.strictEqual(handRows(p), 6);
+  assert.ok(!h.includes('data-scroll="hand"') && !h.includes("#13") && !h.includes(" of 13"), h);
 });
 
-test("a_list_one_over_the_top_is_not_folded", () => {
-  const p = crowd(5);
-  assert.strictEqual(handRows(p), 6);
-  assert.ok(!p.out.innerHTML.includes(" more<") && !p.out.innerHTML.includes("#6"), p.out.innerHTML);
+test("your_row_isnt_repeated_when_it_is_in_the_first_rows", () => {
+  const p = fought();
+  p.emit("combat", ANN_CAST);
+  end(p);
+  p.emit("look", {rows: 1});
+  assert.ok(p.out.innerHTML.includes('data-scroll="banner"'), p.out.innerHTML);
+  assert.strictEqual(p.out.innerHTML.split('data-row="banner|:Me.1"').length, 2);
 });
 
-test("an_unfolded_list_keeps_its_scroll_across_a_redraw", () => {
+test("a_list_keeps_its_scroll_across_a_redraw", () => {
   const p = crowd(12);
-  assert.strictEqual(p.out.querySelectorAll().length, 0, "folded: nothing scrolls");
-  p.press({list: "hand"});
-  const before = p.out.querySelectorAll();
-  assert.strictEqual(before.length, 1);
-  before[0].scrollTop = 40;
+  const before = p.out.querySelectorAll().find(l => l.dataset.scroll === "hand");
+  before.scrollTop = 40;
   p.press({act: "reset"});      // any redraw
-  const after = p.out.querySelectorAll();
-  assert.notStrictEqual(after[0], before[0]);
-  assert.strictEqual(after[0].scrollTop, 40);
+  const after = p.out.querySelectorAll().find(l => l.dataset.scroll === "hand");
+  assert.notStrictEqual(after, before);
+  assert.strictEqual(after.scrollTop, 40);
+});
+
+test("fights_are_saved_beside_the_settings_and_come_back", () => {
+  const feed = past => ({live: "last", state: "last", past, live_fight: 1, players: [], fight: {duration_ms: 9000}, fights: [{id: 1, end: 0, duration_ms: 9000}]});
+  const p = fought({show: "Fight"});
+  p.emit("combat", ANN_CAST);
+  p.emit("squad", SQ(false));
+  p.emit("fight", feed(null));
+  const saved = p.settings();
+  assert.strictEqual(saved.show, "Fight");
+  assert.strictEqual(saved.fights.f.length, 1);
+  const q = load(saved);
+  q.start();
+  q.emit("combat", {agents: AG, skills: {}, missed: 0, events: [{seq: 50, t: 99000, type: "strike", src: 1, dst: 9, skill: 1, value: 1}]});
+  q.emit("fight", feed(1));
+  assert.ok(q.out.innerHTML.includes("Battle Standard") && q.out.innerHTML.includes(">You<"), q.out.innerHTML);
 });

@@ -11,6 +11,8 @@
   .r.two { grid-template-columns: minmax(0, 1fr) 58px; }
   .r.two.me .n { color: var(--title); font-weight: 600; }
   .r .rk { color: var(--dim); font-weight: 400; margin-left: 5px; }
+  /* An unfolded list scrolls; the half row at the bottom says there is more. */
+  .list { max-height: calc((var(--rh) - 4px) * 11.5); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
   .more { color: var(--dim); cursor: pointer; }
   .more:hover { background: var(--raise); color: var(--text); }
   .r .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -46,7 +48,14 @@
 
   const mode = () => settings.show === "Session" ? "session" : "fight";
   const out = document.getElementById("out");
-  const set = html => { if (out._html !== html) { out._html = html; out.innerHTML = html; } };
+  // Redraws when something changed, keeping how far each unfolded list is scrolled.
+  function set(html) {
+    if (out._html === html) return;
+    const tops = new Map([...out.querySelectorAll("[data-scroll]")].map(el => [el.dataset.scroll, el.scrollTop]));
+    out._html = html;
+    out.innerHTML = html;
+    for (const el of out.querySelectorAll("[data-scroll]")) el.scrollTop = tops.get(el.dataset.scroll) || 0;
+  }
 
   function castLine(c) {
     const hit = c.hit.length ? "Hit: " + c.hit.map(esc).join(", ") + (c.saved.length ? `<span class="sv">Saved: ${c.saved.map(esc).join(", ")}</span>` : "") : "No one hit";
@@ -105,7 +114,8 @@
       html += `<div class="g">${title}</div>`;
       const all = full.has(key), folds = rows.length > TOP + 1;
       const shown = rows.map((r, i) => ({r, i})).filter(({r, i}) => all || !folds || i < TOP || r.me);
-      for (const {r, i} of shown) html += line(r, i >= TOP && !all && folds && r.me ? i + 1 : 0);
+      const lines = shown.map(({r, i}) => line(r, i >= TOP && !all && folds && r.me ? i + 1 : 0)).join("");
+      html += all && folds ? `<div class="list" data-scroll="${key}">${lines}</div>` : lines;
       if (folds) html += `<div class="r two more" data-list="${key}"><span class="n">${all ? "Show fewer" : `${rows.length - shown.length} more`}</span></div>`;
     };
     list("downed", "Downed healing", v.downed, (r, rank) => r.healing == null

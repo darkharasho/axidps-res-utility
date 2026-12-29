@@ -26,7 +26,7 @@ out, who it hit and who it saved. Click again to fold it. Players who cast none 
 aren't listed.
 
 Under the res skills, two more sections. Each lists its top five and your own row with your place;
-click **N more** for everyone and **Show fewer** to fold it again:
+click **N more** for everyone (scroll with the wheel) and **Show fewer** to fold it again:
 
 - **Downed healing:** healing and barrier each player put on downed squad mates, largest first.
   It shows live, fight or not. Only players whose heals all reach you are counted: you, and squad

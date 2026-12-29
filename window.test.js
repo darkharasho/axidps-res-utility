@@ -11,6 +11,14 @@ function load(stored, extra = {}) {
   let settings = {}, readyFn = null, now = 0;
   const els = {};
   const el = id => els[id] || (els[id] = {id, innerHTML: "", textContent: "", hidden: false, listeners: {},
+    // The scrolling lists in the page: new elements after each redraw, at the top.
+    querySelectorAll() {
+      if (this.drawn !== this.innerHTML) {
+        this.drawn = this.innerHTML;
+        this.lists = [...this.innerHTML.matchAll(/data-scroll="(\w+)"/g)].map(m => ({dataset: {scroll: m[1]}, scrollTop: 0}));
+      }
+      return this.lists;
+    },
     addEventListener(t, f) { this.listeners[t] = f; }});
   const out = el("out");
   const axidps = Object.assign({
@@ -281,4 +289,17 @@ test("a_list_one_over_the_top_is_not_folded", () => {
   const p = crowd(5);
   assert.strictEqual(handRows(p), 6);
   assert.ok(!p.out.innerHTML.includes(" more<") && !p.out.innerHTML.includes("#6"), p.out.innerHTML);
+});
+
+test("an_unfolded_list_keeps_its_scroll_across_a_redraw", () => {
+  const p = crowd(12);
+  assert.strictEqual(p.out.querySelectorAll().length, 0, "folded: nothing scrolls");
+  p.press({list: "hand"});
+  const before = p.out.querySelectorAll();
+  assert.strictEqual(before.length, 1);
+  before[0].scrollTop = 40;
+  p.press({act: "reset"});      // any redraw
+  const after = p.out.querySelectorAll();
+  assert.notStrictEqual(after[0], before[0]);
+  assert.strictEqual(after[0].scrollTop, 40);
 });

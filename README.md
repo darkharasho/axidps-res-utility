@@ -25,8 +25,7 @@ tenets](https://github.com/darkharasho/axidps/blob/main/docs/tenets.md) keep out
 out, who it hit and who it saved. Click again to fold it. Players who cast none of the three
 aren't listed.
 
-Under the res skills, two more sections. Each lists its top five and your own row with your place;
-click **N more** for everyone (scroll with the wheel) and **Show fewer** to fold it again:
+Under the res skills, two more sections:
 
 - **Downed healing:** healing and barrier each player put on downed squad mates, largest first.
   It shows live, fight or not. Only players whose heals all reach you are counted: you, and squad
@@ -40,9 +39,18 @@ In **Fight** view, Downed healing and Hand res keep counting after the fight end
 one starts, since squads pick up their dead once the fighting stops.
 
 Pick an older fight in the **Fights** window and Fight view shows that fight's numbers, a few
-seconds later. Fights from before AxiDPS started, or before you pressed **Reset**, have none.
+seconds later. The last several fights' numbers are saved, so they survive a plugin update. Fights
+the plugin wasn't running for have none. **Reset** clears the Session totals, not the saved fights.
+
+A list longer than **Rows before scroll** scrolls with the mouse wheel. If your own row is further
+down, it also shows under the list with your place.
 
 ### Settings
+
+On the window's own page in the hub (AxiDPS 1.7.19 or later):
+- **Rows before scroll:** how many players each list shows, as in the built-in windows. Auto follows
+  their **Players per table**.
+- **Compact rows**, **Width** and **Height**, also as in the built-in windows.
 
 In the plugin's cog in the hub:
 - **Show:** **Fight** (the current or last fight, or the one picked in the Fights window) or **Session** (since AxiDPS started, or since
@@ -90,7 +98,8 @@ per cast.
 - `fight` (basic): when the current or last fight started and ended, so **Fight** view is right
   even if the window was closed during it, and which players' heals are complete.
 
-Nothing goes over the network. The plugin stores nothing but its settings.
+Nothing goes over the network. The plugin stores only its settings and the last
+several fights' numbers (names, casts, downed healing and hand res), on your PC.
 
 ## License
 

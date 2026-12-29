@@ -21,6 +21,12 @@
   const STATE_TRUST_MS = 3000;
   // A fight feed placing the running fight's start this much earlier than known corrects it.
   const EARLIER_MS = 1000;
+  // No fight feed for this long: the window was closed.
+  const AWAY_MS = 10000;
+  // A saved fight's times are to the second: its first moments may come this much before its start.
+  const START_SLACK_MS = 1000;
+  // The saved fights' numbers fit in this many bytes (a window's settings hold 16 KB).
+  const KEEP_BYTES = 13000;
   // Other players' rows show once the squad has been out of the fighting this long (or the fight has
   // ended): a shorter lull would only flash them in and out.
   const CALM_MS = 10000;
@@ -58,6 +64,8 @@
     // Whether that fight is still being recorded. The fight feed says so, 3 s late; until it has
     // caught up with a fight the squad feed saw start (at startedAt), it is taken as running.
     let recording = false, startedAt = null;
+    // The running fight's length as last fed (null: not fed yet), and when.
+    let lastMs = null, feedAt = -Infinity;
     // The squad feed's fight flag (null: not seen yet) and when it last changed. It is live, but
     // means trading blows right now: in WvW it goes off in every lull of a fight still recording.
     // So it can start a fight, never end one.
@@ -65,6 +73,10 @@
     // The older fight picked in the Fights window, on the page clock: {id, start, end, next}
     // (next: when the saved fight after it started, or null), start null if it isn't listed.
     let past = null;
+    let listed = [];                    // the saved fights list's {id, start, end}, on the page clock
+    // Each saved fight's rows (as view() gives them) by id, so they outlive this page: the plugin
+    // updating or AxiDPS restarting starts the counts again.
+    const kept = new Map();
     let lastSquadStrike = null;         // t of the last strike between the squad and someone outside it
     // Downed healing: heals that landed on a squad mate while they were down, by healer account.
     // Only healers whose heals all reach us count: you, squad mates sharing over the relay, and
@@ -302,20 +314,25 @@
       if (active === squadLive) return;
       squadLive = active;
       squadAt = local;
-      if (active && !recording) { place(local, null); recording = true; startedAt = local; }
+      if (active && !recording) { place(local, null); recording = true; startedAt = local; lastMs = null; }
     }
 
     // Page-clock span of a fight in the feed's saved list, or null.
     const spanOf = f => f && typeof f.end === "number" && typeof f.duration_ms === "number"
       ? {start: f.end - f.duration_ms, end: f.end} : null;
 
+    // The saved fight `id`: {id, start, end, next} (start null if it isn't listed).
+    function spanFor(id) {
+      const f = listed.find(f => f.id === id);
+      if (!f) return {id, start: null};
+      const later = listed.filter(o => o.start >= f.end).map(o => o.start);
+      return {...f, next: later.length ? Math.min(...later) : null};
+    }
     function pick(feed) {
       if (feed.past == null) { past = null; return; }
-      const list = Array.isArray(feed.fights) ? feed.fights : [];
-      const span = spanOf(list.find(f => f && f.id === feed.past));
-      if (!span) { if (!past || past.id !== feed.past) past = {id: feed.past, start: null}; return; }
-      const later = list.map(spanOf).filter(f => f && f.start >= span.end).map(f => f.start);
-      past = {id: feed.past, start: span.start, end: span.end, next: later.length ? Math.min(...later) : null};
+      const span = spanFor(feed.past);
+      // Dropped off the list while picked: it is still the same fight.
+      if (span.start != null || !past || past.id !== feed.past) past = span;
     }
 
     // The fight feed. It reaches only an open window, and comes first when one opens, so it places
@@ -324,6 +341,7 @@
     // that fight's, so it doesn't place the live one.
     function fight(feed, local) {
       if (!feed || typeof feed !== "object") return;
+      if (Array.isArray(feed.fights)) listed = feed.fights.flatMap(f => { const s = spanOf(f); return s ? [{id: f.id, ...s}] : []; });
       pick(feed);
       if (Array.isArray(feed.players) && feed.past == null)
         for (const p of feed.players) if (p && p.account && p.heal_full) healFull.add(p.account);
@@ -331,15 +349,18 @@
       const written = typeof feed.t === "number" ? Math.min(feed.t, local) : local;
       const live = feed.live || feed.state;
       if (live === "fight") {
-        const was = recording;
+        const was = recording, gap = local - feedAt;
         recording = true; startedAt = null;
         if (feed.past != null) return;
         const ms = feed.fight && typeof feed.fight.duration_ms === "number" ? Math.max(0, feed.fight.duration_ms) : 0;
         const startLocal = written - ms;
         const known = knownStartLocal();
-        // A later start is a new fight; a clearly earlier one is this fight placed better than
-        // the squad feed's "it started now".
-        if (!was || known == null || startLocal > known + NEW_FIGHT_MS || startLocal < known - EARLIER_MS) place(startLocal, null);
+        // The length stands still while no one trades blows, so a start that seems later is only a
+        // new fight if the length went down, or if the feed was away (the window was closed).
+        const next = lastMs != null && (ms < lastMs || (gap > AWAY_MS && startLocal > known + NEW_FIGHT_MS));
+        // A clearly earlier start is this fight placed better than the squad feed's "it started now".
+        if (!was || known == null || next || startLocal < known - EARLIER_MS) place(startLocal, null);
+        lastMs = ms; feedAt = local;
         return;
       }
       // Written before the squad feed saw this fight start: about the one before it.
@@ -359,7 +380,7 @@
           fightStart = start; fightEnd = lastSquadStrike;
         }
       }
-      recording = false; startedAt = null;
+      recording = false; startedAt = null; lastMs = null;
     }
 
     function reset() {
@@ -370,28 +391,35 @@
       reset();
       downSince.clear(); stateAt.clear(); lastUp.clear(); iolOn.clear(); sharers.clear(); healFull.clear(); attempts.clear(); outSince.clear();
       fightStart = fightEnd = pendingStart = pendingEnd = null;
-      recording = false; startedAt = null; lastSeq = 0; lastT = 0; seen = false; lastSquadStrike = null;
+      recording = false; startedAt = null; lastMs = null; feedAt = -Infinity; lastSeq = 0; lastT = 0; seen = false; lastSquadStrike = null;
       squadLive = null; squadAt = -Infinity;
     }
 
     const nameOf = account => (members.get(account) || {}).name || agentNames.get(account) || account;
 
+    // Whether all of a saved fight was counted here (not started before this page, or Reset).
+    const counted = f => seen && sessionStart != null && f.start != null && toCore(f.start) >= sessionStart - START_SLACK_MS;
+
     function view(local, mode) {
+      if (mode !== "fight" || past == null)
+        return rowsOf(local, mode, mode === "fight" ? {start: fightStart, end: fightEnd, until: null} : {start: sessionStart, end: null, until: null});
+      const none = {groups: [], downed: [], hand: []};
+      if (!counted(past) && kept.has(past.id)) return {...none, ...kept.get(past.id), past: true, missing: false};
+      const some = seen && sessionStart != null && past.start != null && toCore(past.end) >= sessionStart;
+      return some ? {...pastRows(local, past), past: true, missing: false} : {...none, past: true, missing: true};
+    }
+
+    function pastRows(local, f) {
+      const end = toCore(f.end);
+      const next = [f.next == null ? null : toCore(f.next), fightStart].filter(t => t != null && t >= end);
+      return rowsOf(local, "fight", {start: toCore(f.start) - START_SLACK_MS, end, until: next.length ? Math.min(...next) : null});
+    }
+
+    // The rows of what happened from `start`: res casts up to `end`, revives up to `until` (null: no limit).
+    function rowsOf(local, mode, {start, end, until}) {
       const now = coreNow(local);
-      let start = sessionStart, end = null, until = null;   // until: where the revives after a fight stop counting
-      const looking = mode === "fight" && past != null;
-      if (looking) {
-        start = seen && past.start != null ? toCore(past.start) : null;
-        // From before AxiDPS started, or before Reset: nothing was kept.
-        if (start != null && (sessionStart == null || toCore(past.end) < sessionStart)) start = null;
-        if (start != null) {
-          end = toCore(past.end);
-          const next = [past.next == null ? null : toCore(past.next), fightStart].filter(t => t != null && t >= end);
-          until = next.length ? Math.min(...next) : null;
-        }
-      } else if (mode === "fight") { start = fightStart; end = fightEnd; }
       const groups = [];
-      if (start == null) return {groups, downed: [], hand: [], past: looking, missing: looking};
+      if (start == null) return {groups, downed: [], hand: [], past: false, missing: false};
       // Downed healing and hand res run on past the fight's end until the next fight: squads pick
       // up their dead once the fighting stops.
       const inView = t => t >= start && (until == null || t < until);
@@ -419,7 +447,7 @@
       for (const h of handRes) if (inView(h.t)) counts.set(h.account, (counts.get(h.account) || 0) + 1);
       const hand = [...counts].map(([account, count]) => ({account, name: nameOf(account), me: account === meAccount, count}))
         .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-      return {groups, downed: downedRows(inView, groups, hand), hand, past: looking, missing: false};
+      return {groups, downed: downedRows(inView, groups, hand), hand, past: false, missing: false};
     }
 
     const knownHealer = account => account === meAccount || sharers.has(account) || healFull.has(account);
@@ -443,7 +471,67 @@
     const fighting = local => squadLive === null ? recording
       : squadLive || (recording && local - squadAt < CALM_MS);
 
-    return {push, squad, fight, reset, view, fighting};
+    // Saving the fights. store() gives what to keep, newest fights first, or null when it hasn't
+    // changed since the last call; load() takes it back. Strings (names, accounts) are listed once
+    // in `s` and named by index: a fight is [id, [[skill, account, name, me, casts]], [[account,
+    // name, me, healing]], [[account, name, me, count]]], a cast [at, hit names, saved names].
+    let stored = "";
+    function store(local) {
+      const newest = [...listed].sort((a, b) => b.id - a.id);
+      // Only the latest can still change (revives after it); the rest are kept once.
+      newest.forEach((f, i) => {
+        if (counted(f) && (i < 2 || !kept.has(f.id))) {
+          const {groups, downed, hand} = pastRows(local, spanFor(f.id));
+          kept.set(f.id, {groups, downed, hand});
+        }
+      });
+      const s = [], at = new Map(), fights = [];
+      const ix = v => { if (!at.has(v)) { at.set(v, s.length); s.push(v); } return at.get(v); };
+      const who = r => [ix(r.account), ix(r.name), r.me ? 1 : 0];
+      let json = "";
+      for (const id of [...kept.keys()].sort((a, b) => b - a)) {
+        const k = kept.get(id), was = s.length;
+        fights.push([id, k.groups.flatMap(g => g.rows.map(r => [g.key, ...who(r), r.casts.map(c => [Math.round(c.at_ms), c.hit.map(ix), c.saved.map(ix)])])),
+          k.downed.map(r => [...who(r), r.healing]), k.hand.map(r => [...who(r), r.count])]);
+        const next = JSON.stringify({v: 1, s, f: fights});
+        if (bytes(next) > KEEP_BYTES) { fights.pop(); s.length = was; break; }
+        json = next;
+      }
+      for (const id of kept.keys()) if (!fights.some(f => f[0] === id)) kept.delete(id);
+      if (!json || json === stored) return null;
+      stored = json;
+      return JSON.parse(json);
+    }
+    function load(o) {
+      if (!o || o.v !== 1 || !Array.isArray(o.s) || !Array.isArray(o.f)) return;
+      try {
+        for (const [id, g, d, h] of o.f) {
+          if (kept.has(id)) continue;
+          const who = (a, n, me) => ({account: String(o.s[a]), name: String(o.s[n]), me: !!me}), names = l => l.map(i => String(o.s[i]));
+          const groups = [];
+          for (const s of skills) {
+            const rows = g.filter(r => r[0] === s.key).map(([, a, n, me, cs]) => {
+              const list = cs.map(([at, hit, saved]) => ({at_ms: at, hit: names(hit), saved: names(saved)}));
+              const saved = list.reduce((t, c) => t + c.saved.length, 0);
+              return {...who(a, n, me), cast: list.length, hit: list.reduce((t, c) => t + c.hit.length, 0), saved,
+                perCast: (saved / list.length).toFixed(1), casts: list};
+            });
+            if (rows.length) groups.push({key: s.key, name: s.name, icon: s.icon || "", rows});
+          }
+          kept.set(id, {groups, downed: d.map(([a, n, me, healing]) => ({...who(a, n, me), healing})),
+            hand: h.map(([a, n, me, count]) => ({...who(a, n, me), count}))});
+        }
+      } catch (e) { /* not ours, or damaged: count on without it */ }
+    }
+
+    return {push, squad, fight, reset, view, fighting, store, load};
+  }
+
+  // A string's length in UTF-8.
+  function bytes(s) {
+    let n = 0;
+    for (const c of s) { const p = c.codePointAt(0); n += p < 0x80 ? 1 : p < 0x800 ? 2 : p < 0x10000 ? 3 : 4; }
+    return n;
   }
 
   const api = {create};

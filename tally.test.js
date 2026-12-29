@@ -194,10 +194,10 @@ test("fight_feed_spots_a_new_fight_while_state_was_stale", () => {
   const t = Tally.create();
   t.push(batch([tick(10000)]), 0);
   t.fight({live: "fight", fight: {duration_ms: 0}}, 0);          // fight 1 starts at 10000
-  t.push(batch([cast(20000, 3, 14419), cast(90000, 3, 14419), tick(100000)]), 0);
+  t.push(batch([cast(20000, 3, 14419), cast(90000, 3, 14419), tick(100000)]), 60000);
   // Closed through fight 1's end and fight 2's start; reopened 20 s into fight 2.
-  t.fight({live: "fight", fight: {duration_ms: 20000}}, 0);
-  assert.deepStrictEqual(nums(rowOf(t.view(0, "fight"), "banner", ":Bo.3")), [1, 0, 0]);
+  t.fight({live: "fight", fight: {duration_ms: 20000}}, 60000);
+  assert.deepStrictEqual(nums(rowOf(t.view(60000, "fight"), "banner", ":Bo.3")), [1, 0, 0]);
 });
 
 test("last_fight_stays_after_it_ends", () => {
@@ -442,10 +442,6 @@ test("a_picked_fight_from_before_the_counts_is_missing", () => {
   assert.deepStrictEqual([seenIn(v), v.missing], [[[], []], true]);
   t.fight(picked(77), now);
   assert.strictEqual(t.view(now, "fight").missing, true, "not in the list");
-  t.fight(picked(1), now);
-  t.reset();
-  v = t.view(now, "fight");
-  assert.deepStrictEqual([seenIn(v), v.missing], [[[], []], true], "Reset cleared it");
 });
 
 // Downed healing: heals that land on a squad mate while they are down.
@@ -593,4 +589,73 @@ test("fight view keeps revives and downed heals after the fight ends", () => {
   const v = t.view(4000, "fight");
   assert.strictEqual(downedOf(v, ":Me.1").healing, 500);
   assert.strictEqual(handOf(v, ":Me.1"), 1);
+});
+
+// The fight's length stands still while no one trades blows (from a real session, 2026-12-28).
+test("a_standing_length_does_not_restart_the_fight", () => {
+  const t = Tally.create();
+  t.push(batch([tick(0)]), NOW);
+  t.squad(SQ(true), NOW);
+  t.push(batch([cast(1000, 3, 14419)]), NOW + 1000);
+  for (let ms = 0; ms <= 60000; ms += 500)
+    t.fight({t: NOW + ms, live: "fight", past: null, fight: {duration_ms: Math.min(ms, 5000)}}, NOW + ms + 3000);
+  assert.deepStrictEqual(nums(rowOf(t.view(NOW + 63000, "fight"), "banner", ":Bo.3")), [1, 0, 0]);
+  // The next fight's length starts again.
+  t.fight({t: NOW + 61000, live: "fight", past: null, fight: {duration_ms: 500}}, NOW + 64000);
+  assert.strictEqual(rowOf(t.view(NOW + 64000, "fight"), "banner", ":Bo.3"), undefined);
+});
+
+test("saved_fights_survive_a_reload", () => {
+  const now = NOW + 83000, a = threeFights();
+  a.fight(picked(null), now);
+  const saved = JSON.parse(JSON.stringify(a.store(now)));
+  assert.strictEqual(a.store(now), null, "nothing new to save");
+  // The plugin updates: a fresh page, with the game carrying on.
+  const b = Tally.create();
+  b.load(saved);
+  b.push(batch([tick(90000)]), NOW + 90000);
+  for (const id of [1, 2]) {
+    a.fight(picked(id), now); b.fight(picked(id), NOW + 90000);
+    const was = a.view(now, "fight");
+    assert.ok(was.groups.length && was.downed.length);
+    assert.deepStrictEqual(b.view(NOW + 90000, "fight"), was, "fight " + id);
+  }
+  b.fight(picked(0), NOW + 90000);
+  assert.strictEqual(b.view(NOW + 90000, "fight").missing, true);
+  assert.strictEqual(b.store(NOW + 90000) === null || b.store(NOW + 90000) === null, true);
+});
+
+test("reset_keeps_the_saved_fights", () => {
+  const t = threeFights(), now = NOW + 83000;
+  t.fight(picked(1), now);
+  t.store(now);
+  const was = t.view(now, "fight");
+  t.reset();
+  assert.deepStrictEqual(t.view(now, "fight"), was);
+});
+
+test("the_store_stays_small_and_drops_the_oldest", () => {
+  const t = Tally.create(), ag = {...AG}, ev1 = [], fights = [];
+  for (let i = 0; i < 45; i++) ag[100 + i] = {kind: "squad", name: `Pläyer Number ${i}`, account: `:Somebody Long.${1000 + i}`};
+  for (let f = 0; f < 30; f++) {
+    const base = 10000 + f * 60000;
+    ev1.push(st(base, 2, "down"));
+    for (let i = 0; i < 45; i++) ev1.push(rheal(base + 100 + i, 100 + i, 100 + i, 2, 1000 + i * 37 + f));
+    ev1.push(st(base + 5000, 2, "up"));
+    fights.unshift({id: 100 + f, end: NOW + base + 20000, duration_ms: 20000});
+  }
+  t.push({events: [tick(0), ...ev1, tick(2000000)], agents: ag, skills: SKILLS, missed: 0}, NOW + 2000000);
+  t.fight({t: NOW + 2000000, live: "last", live_fight: 129, past: null, fights, fight: {duration_ms: 20000}}, NOW + 2000000);
+  const o = t.store(NOW + 2000000), size = Buffer.byteLength(JSON.stringify(o));
+  assert.ok(size <= 13000, `${size} bytes`);
+  assert.ok(o.f.length >= 8, `${o.f.length} fights kept`);
+  assert.deepStrictEqual(o.f.map(f => f[0]), fights.slice(0, o.f.length).map(f => f.id));
+});
+
+test("a_damaged_store_is_ignored", () => {
+  for (const bad of [null, 5, {}, {v: 1, s: [], f: [[1]]}, {v: 1, s: [], f: 3}, {v: 1, s: [], f: [null]}]) {
+    const t = Tally.create();
+    t.load(bad);
+    assert.deepStrictEqual(t.view(0, "fight").groups, []);
+  }
 });

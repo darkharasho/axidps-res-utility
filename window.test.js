@@ -55,6 +55,10 @@ const BANNER_HIT = {agents: AG, skills: {}, missed: 0, events: [
   {seq: 3, t: 2500, type: "state", src: 2, dst: 0, state: "up"},
   {seq: 4, t: 9000, type: "strike", src: 1, dst: 9, skill: 1, value: 1}]};
 
+// The fight feed once the fight has ended.
+const ENDED = {live: "last", state: "last", past: null, live_fight: null, fights: [], players: [], fight: {duration_ms: 9000}};
+const end = p => { p.emit("squad", SQ(false)); p.emit("fight", ENDED); };
+
 function fought(stored = {}) {
   const p = load(stored);
   p.start();
@@ -154,7 +158,7 @@ test("others_wait_until_the_fight_ends", () => {
   assert.ok(h.includes(">You<"), "your own row shows in the fight");
   assert.ok(!h.includes(">Ann<"), "others are hidden in the fight: " + h);
   assert.ok(h.includes("Everyone else shows when the fight ends."), h);
-  p.emit("squad", SQ(false));
+  end(p);
   h = p.out.innerHTML;
   assert.ok(h.includes(">Ann<"), "others show once it ends: " + h);
   assert.ok(!h.includes("Everyone else shows"), h);
@@ -215,7 +219,7 @@ test("hand_res_waits_for_the_fight_to_end", () => {
   let h = p.out.innerHTML;
   assert.ok(!h.includes("Hand res"), "Ann's hand res hidden in the fight: " + h);
   assert.ok(h.includes("Everyone else shows when the fight ends."), h);
-  p.emit("squad", SQ(false));
+  end(p);
   h = p.out.innerHTML;
   assert.ok(h.includes("Hand res") && h.includes(">Ann<"), h);
 });
@@ -223,7 +227,7 @@ test("hand_res_waits_for_the_fight_to_end", () => {
 test("unknown_downed_healing_shows_a_dash", () => {
   const p = fought();
   p.emit("combat", ANN_CAST);
-  p.emit("squad", SQ(false));
+  end(p);
   const h = p.out.innerHTML;
   assert.ok(/Downed healing[\s\S]*>Ann<[\s\S]*>—</.test(h), h);
 });
@@ -232,4 +236,16 @@ test("unknown_dash_rows_of_others_wait_for_the_fight_to_end", () => {
   const p = fought();
   p.emit("combat", ANN_CAST);
   assert.ok(!p.out.innerHTML.includes(">Ann<"), p.out.innerHTML);
+});
+
+test("a_picked_fight_shows_everyone_and_says_when_it_has_nothing", () => {
+  const p = fought();
+  p.emit("combat", ANN_CAST);
+  assert.ok(!p.out.innerHTML.includes(">Ann<"), p.out.innerHTML);
+  const feed = {live: "fight", state: "last", past: 1, live_fight: null, players: [], fight: {duration_ms: 1000}};
+  // The page clock stays at 0, where the latest event (core 9500) is: fight 1 is core 8500..9500.
+  p.emit("fight", {...feed, fights: [{id: 1, end: 0, duration_ms: 1000}]});
+  assert.ok(p.out.innerHTML.includes(">Ann<") && !p.out.innerHTML.includes("Everyone else"), p.out.innerHTML);
+  p.emit("fight", {...feed, fights: [{id: 1, end: -60000, duration_ms: 1000}]});
+  assert.ok(p.out.innerHTML.includes("No res numbers for this fight."), p.out.innerHTML);
 });

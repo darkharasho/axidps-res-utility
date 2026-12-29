@@ -295,6 +295,7 @@ test("fight_picker_doesnt_move_live_fight", () => {
   // The player looks back at an older 10 s fight in the hub: `fight` is that fight's.
   t.fight({live: "fight", state: "last", past: "20261207120000", fight: {duration_ms: 10000}}, 0);
   t.fight({live: "fight", state: "last", past: "20261207120000", fight: {duration_ms: 10000}}, 6000);
+  t.fight({live: "fight", state: "fight", past: null, fight: {duration_ms: 66000}}, 6000);
   assert.deepStrictEqual(nums(rowOf(t.view(6000, "fight"), "banner", ":Bo.3")), [1, 0, 0]);
 });
 
@@ -348,22 +349,103 @@ test("squad_feed_first_then_fight_feed_places_the_earlier_start", () => {
 
 test("late_fight_feed_does_not_flip_a_live_fight", () => {
   const t = Tally.create();
-  t.push(batch([tick(10000)]), 0);
-  t.squad(SQ(false), 0);
-  t.squad(SQ(true), 1000);
-  assert.strictEqual(t.fighting(), true);
+  t.push(batch([tick(10000)]), NOW);
+  t.squad(SQ(false), NOW);
+  t.squad(SQ(true), NOW + 1000);
+  assert.strictEqual(t.fighting(NOW + 1000), true);
   // The plain fight feed is 3 s behind: it still says the last fight.
-  t.fight({live: "last", fight: {duration_ms: 20000}}, 1500);
-  t.fight({live: "last", fight: {duration_ms: 20000}}, 3500);
-  assert.strictEqual(t.fighting(), true, "a late 'last' does not end the live fight");
-  t.squad(SQ(false), 5000);
-  assert.strictEqual(t.fighting(), false);
-  // ...and a late 'fight' after the squad feed said it ended does not start it again.
-  t.fight({live: "fight", fight: {duration_ms: 5000}}, 6000);
-  assert.strictEqual(t.fighting(), false, "a late 'fight' does not reopen an ended fight");
-  // Well after a change the fight feed is the newer news (the window was closed meanwhile).
-  t.fight({live: "fight", fight: {duration_ms: 1000}}, 20000);
-  assert.strictEqual(t.fighting(), true);
+  t.fight({t: NOW - 1500, live: "last", fight: {duration_ms: 20000}}, NOW + 1500);
+  t.push(batch([cast(12000, 3, 14419)]), NOW + 2000);
+  t.fight({t: NOW + 900, live: "last", fight: {duration_ms: 20000}}, NOW + 3900);
+  assert.strictEqual(t.fighting(NOW + 3900), true, "a late 'last' does not end the live fight");
+  assert.deepStrictEqual(nums(rowOf(t.view(NOW + 3900, "fight"), "banner", ":Bo.3")), [1, 0, 0]);
+});
+
+// In WvW the squad flag goes off after 5 s without an enemy hit while the fight goes on recording.
+test("a_lull_neither_restarts_the_fight_nor_flips_it", () => {
+  const t = Tally.create();
+  const at = ms => NOW + ms;
+  t.push(batch([tick(0)]), at(0));
+  t.squad(SQ(false), at(0));
+  t.squad(SQ(true), at(1000));
+  t.push(batch([st(2000, 2, "down"), heal(2500, 1, 2, 5000), cast(3000, 3, 14419)]), at(3000));
+  let flips = 0, was = true;
+  for (let ms = 4000; ms < 60000; ms += 500) {
+    const fighting = ms < 10000 || ms >= 30000;
+    t.push(batch([tick(ms)]), at(ms));
+    t.squad(SQ(fighting), at(ms));
+    for (const late of [0, 200]) {
+      if (late) t.fight({t: at(ms - 3000), live: "fight", past: null, fight: {duration_ms: ms - 3000 - 1000}}, at(ms));
+      if (t.fighting(at(ms)) !== was) { was = !was; flips++; }
+      const v = t.view(at(ms), "fight");
+      assert.strictEqual(downedOf(v, ":Me.1").healing, 5000, `kept at ${ms}`);
+      assert.deepStrictEqual(nums(rowOf(v, "banner", ":Bo.3")), [1, 0, 0], `kept at ${ms}`);
+    }
+  }
+  assert.strictEqual(flips, 2, "once when the lull has lasted, once when fighting resumes");
+});
+
+test("a_short_lull_keeps_others_hidden_and_the_end_shows_them", () => {
+  const t = Tally.create();
+  t.push(batch([tick(0)]), NOW);
+  t.squad(SQ(true), NOW);
+  t.fight({t: NOW, live: "fight", past: null, fight: {duration_ms: 0}}, NOW + 3000);
+  t.squad(SQ(false), NOW + 10000);
+  assert.strictEqual(t.fighting(NOW + 15000), true);
+  t.fight({t: NOW + 13000, live: "last", past: null, fight: {duration_ms: 13000}, fights: []}, NOW + 16000);
+  assert.strictEqual(t.fighting(NOW + 16000), false, "the fight ended");
+});
+
+// The Fights window's picker. Fight A runs core 10000..30000, B 50000..70000, C from 90000 on.
+function threeFights() {
+  const t = Tally.create();
+  t.push(batch([tick(5000), cast(12000, 3, 14419), st(20000, 2, "down"), heal(21000, 1, 2, 111), st(22000, 2, "up"),
+    st(35000, 2, "down"), heal(36000, 1, 2, 222), st(37000, 2, "up"), cast(40000, 3, 14419),
+    cast(55000, 4, 14419), st(60000, 2, "down"), heal(61000, 1, 2, 3000), st(62000, 2, "up"), tick(80000)]), NOW + 80000);
+  t.squad(SQ(false), NOW + 80000);
+  return t;
+}
+const FIGHTS = [{id: 2, end: NOW + 70000, duration_ms: 20000}, {id: 1, end: NOW + 30000, duration_ms: 20000},
+  {id: 0, end: NOW - 100000, duration_ms: 20000}];
+const picked = (past, live = "last") => ({t: NOW + 80000, live, state: "last", live_fight: live === "last" ? 2 : null, past,
+  fight: {duration_ms: 20000}, fights: FIGHTS});
+const seenIn = v => [v.groups.flatMap(g => g.rows.map(r => r.account)), v.downed.filter(r => r.healing != null).map(r => r.healing)];
+
+test("fight_view_follows_the_fight_picker", () => {
+  const t = threeFights(), now = NOW + 83000;
+  t.fight(picked(null), now);
+  assert.deepStrictEqual(seenIn(t.view(now, "fight")), [[":Cy.4"], [3000]]);
+  t.fight(picked(1), now);
+  const v = t.view(now, "fight");
+  assert.deepStrictEqual(seenIn(v), [[":Bo.3"], [333]], "its casts, and revives up to the next fight");
+  assert.strictEqual(v.groups[0].rows[0].cast, 1, "not the cast after it ended");
+  assert.strictEqual(v.past, true);
+  assert.strictEqual(t.view(now, "session").past, false, "Session ignores the picker");
+  t.fight(picked(null), now);
+  assert.deepStrictEqual(seenIn(t.view(now, "fight")), [[":Cy.4"], [3000]], "Live again");
+});
+
+test("a_picked_fight_stops_at_the_running_one", () => {
+  const t = threeFights();
+  t.squad(SQ(true), NOW + 90000);
+  t.push(batch([st(91000, 2, "down"), heal(92000, 1, 2, 9999)]), NOW + 92000);
+  t.fight(Object.assign(picked(2, "fight"), {t: NOW + 91000}), NOW + 94000);
+  assert.deepStrictEqual(seenIn(t.view(NOW + 94000, "fight")), [[":Cy.4"], [3000]]);
+  t.fight({t: NOW + 92000, live: "fight", past: null, fights: FIGHTS, fight: {duration_ms: 2000}}, NOW + 95000);
+  assert.deepStrictEqual(seenIn(t.view(NOW + 95000, "fight")), [[], [9999]]);
+});
+
+test("a_picked_fight_from_before_the_counts_is_missing", () => {
+  const t = threeFights(), now = NOW + 83000;
+  t.fight(picked(0), now);
+  let v = t.view(now, "fight");
+  assert.deepStrictEqual([seenIn(v), v.missing], [[[], []], true]);
+  t.fight(picked(77), now);
+  assert.strictEqual(t.view(now, "fight").missing, true, "not in the list");
+  t.fight(picked(1), now);
+  t.reset();
+  v = t.view(now, "fight");
+  assert.deepStrictEqual([seenIn(v), v.missing], [[[], []], true], "Reset cleared it");
 });
 
 // Downed healing: heals that land on a squad mate while they are down.

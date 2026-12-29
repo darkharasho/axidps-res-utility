@@ -21,6 +21,9 @@
   const STATE_TRUST_MS = 3000;
   // A fight feed placing the running fight's start this much earlier than known corrects it.
   const EARLIER_MS = 1000;
+  // Other players' rows show once the squad has been out of the fighting this long (or the fight has
+  // ended): a shorter lull would only flash them in and out.
+  const CALM_MS = 10000;
 
   // Hand res: Resurrect, cast in pulses of about 0.75 s while the player holds the revive. An
   // attempt stays open this long after its latest pulse, or until its caster casts anything else.
@@ -51,13 +54,17 @@
     // Placed from page-clock times; before the first combat batch there is no core time to place
     // them in, so they wait in pendingStart/pendingEnd.
     let fightStart = null, fightEnd = null, pendingStart = null, pendingEnd = null;
-    let fightActive = false, lastSeq = 0;
-    // The squad feed's fight flag as last seen (null: not seen yet) and when it last changed. It
-    // is live; the fight feed reaches a plain `fight` plugin 3 s late, so for LATE_MS after the
-    // flag changes, a fight feed that disagrees is old news. Later on the fight feed is the
-    // newer one (the window was closed and the squad feed stopped).
+    let lastSeq = 0;
+    // Whether that fight is still being recorded. The fight feed says so, 3 s late; until it has
+    // caught up with a fight the squad feed saw start (at startedAt), it is taken as running.
+    let recording = false, startedAt = null;
+    // The squad feed's fight flag (null: not seen yet) and when it last changed. It is live, but
+    // means trading blows right now: in WvW it goes off in every lull of a fight still recording.
+    // So it can start a fight, never end one.
     let squadLive = null, squadAt = -Infinity;
-    const LATE_MS = 4000;
+    // The older fight picked in the Fights window, on the page clock: {id, start, end, next}
+    // (next: when the saved fight after it started, or null), start null if it isn't listed.
+    let past = null;
     let lastSquadStrike = null;         // t of the last strike between the squad and someone outside it
     // Downed healing: heals that landed on a squad mate while they were down, by healer account.
     // Only healers whose heals all reach us count: you, squad mates sharing over the relay, and
@@ -292,43 +299,57 @@
 
     // The squad feed's fight flag, seen live while the window is open.
     function squadFight(active, local) {
-      if (squadLive !== null && active !== squadLive) squadAt = local;
+      if (active === squadLive) return;
       squadLive = active;
-      if (active && !fightActive) place(local, null);
-      else if (!active && fightActive) endNow(local);
-      fightActive = active;
+      squadAt = local;
+      if (active && !recording) { place(local, null); recording = true; startedAt = local; }
+    }
+
+    // Page-clock span of a fight in the feed's saved list, or null.
+    const spanOf = f => f && typeof f.end === "number" && typeof f.duration_ms === "number"
+      ? {start: f.end - f.duration_ms, end: f.end} : null;
+
+    function pick(feed) {
+      if (feed.past == null) { past = null; return; }
+      const list = Array.isArray(feed.fights) ? feed.fights : [];
+      const span = spanOf(list.find(f => f && f.id === feed.past));
+      if (!span) { if (!past || past.id !== feed.past) past = {id: feed.past, start: null}; return; }
+      const later = list.map(spanOf).filter(f => f && f.start >= span.end).map(f => f.start);
+      past = {id: feed.past, start: span.start, end: span.end, next: later.length ? Math.min(...later) : null};
     }
 
     // The fight feed. It reaches only an open window, and comes first when one opens, so it places
     // a fight the window missed: a running one from its length so far, an ended one from the
     // saved fights list. While the player looks back at an older fight (`past`), its `fight` is
-    // that fight's, so it is not used.
+    // that fight's, so it doesn't place the live one.
     function fight(feed, local) {
       if (!feed || typeof feed !== "object") return;
+      pick(feed);
       if (Array.isArray(feed.players) && feed.past == null)
         for (const p of feed.players) if (p && p.account && p.heal_full) healFull.add(p.account);
+      // It arrives late, so its times count from when it was written.
+      const written = typeof feed.t === "number" ? Math.min(feed.t, local) : local;
       const live = feed.live || feed.state;
-      // A late feed from before the squad feed's news: the fight it is about has already started
-      // (or ended). Taking it would flip the window between fighting and not every update.
-      if (squadLive !== null && local - squadAt < LATE_MS && squadLive !== (live === "fight")) return;
       if (live === "fight") {
+        const was = recording;
+        recording = true; startedAt = null;
         if (feed.past != null) return;
         const ms = feed.fight && typeof feed.fight.duration_ms === "number" ? Math.max(0, feed.fight.duration_ms) : 0;
-        const startLocal = local - ms;
+        const startLocal = written - ms;
         const known = knownStartLocal();
         // A later start is a new fight; a clearly earlier one is this fight placed better than
         // the squad feed's "it started now".
-        if (!fightActive || known == null || startLocal > known + NEW_FIGHT_MS || startLocal < known - EARLIER_MS) place(startLocal, null);
-        fightActive = true;
+        if (!was || known == null || startLocal > known + NEW_FIGHT_MS || startLocal < known - EARLIER_MS) place(startLocal, null);
         return;
       }
-      const entry = live === "last" && feed.live_fight != null && Array.isArray(feed.fights)
-        && feed.fights.find(f => f && f.id === feed.live_fight);
-      if (entry && typeof entry.end === "number" && typeof entry.duration_ms === "number") {
-        const startLocal = entry.end - entry.duration_ms;
-        if (differs(startLocal) || (seen ? fightEnd == null : pendingEnd == null)) place(startLocal, entry.end);
-      } else if (fightActive) {
-        endNow(local);
+      // Written before the squad feed saw this fight start: about the one before it.
+      if (recording && startedAt != null && written < startedAt) return;
+      const span = live === "last" && feed.live_fight != null && Array.isArray(feed.fights)
+        && spanOf(feed.fights.find(f => f && f.id === feed.live_fight));
+      if (span) {
+        if (differs(span.start) || (seen ? fightEnd == null : pendingEnd == null)) place(span.start, span.end);
+      } else if (recording) {
+        endNow(written);
       } else if (live === "last" && feed.past == null && seen && lastSquadStrike != null && feed.fight
           && typeof feed.fight.duration_ms === "number") {
         // An ended fight missed while closed and not in the saved list: it ended when the squad
@@ -338,7 +359,7 @@
           fightStart = start; fightEnd = lastSquadStrike;
         }
       }
-      fightActive = false;
+      recording = false; startedAt = null;
     }
 
     function reset() {
@@ -349,7 +370,7 @@
       reset();
       downSince.clear(); stateAt.clear(); lastUp.clear(); iolOn.clear(); sharers.clear(); healFull.clear(); attempts.clear(); outSince.clear();
       fightStart = fightEnd = pendingStart = pendingEnd = null;
-      fightActive = false; lastSeq = 0; lastT = 0; seen = false; lastSquadStrike = null;
+      recording = false; startedAt = null; lastSeq = 0; lastT = 0; seen = false; lastSquadStrike = null;
       squadLive = null; squadAt = -Infinity;
     }
 
@@ -357,17 +378,28 @@
 
     function view(local, mode) {
       const now = coreNow(local);
-      const start = mode === "fight" ? fightStart : sessionStart;
+      let start = sessionStart, end = null, until = null;   // until: where the revives after a fight stop counting
+      const looking = mode === "fight" && past != null;
+      if (looking) {
+        start = seen && past.start != null ? toCore(past.start) : null;
+        // From before AxiDPS started, or before Reset: nothing was kept.
+        if (start != null && (sessionStart == null || toCore(past.end) < sessionStart)) start = null;
+        if (start != null) {
+          end = toCore(past.end);
+          const next = [past.next == null ? null : toCore(past.next), fightStart].filter(t => t != null && t >= end);
+          until = next.length ? Math.min(...next) : null;
+        }
+      } else if (mode === "fight") { start = fightStart; end = fightEnd; }
       const groups = [];
-      if (start == null) return {groups, downed: [], hand: []};
+      if (start == null) return {groups, downed: [], hand: [], past: looking, missing: looking};
       // Downed healing and hand res run on past the fight's end until the next fight: squads pick
       // up their dead once the fighting stops.
-      const inView = t => t >= start;
+      const inView = t => t >= start && (until == null || t < until);
       const savedNow = h => h.saved === true || (h.saved === null && h.until <= now);
       for (const s of skills) {
         const rows = new Map();
         for (const c of casts) {
-          if (c.skill !== s || c.t < start || (mode === "fight" && fightEnd != null && c.t > fightEnd)) continue;
+          if (c.skill !== s || c.t < start || (end != null && c.t > end)) continue;
           let r = rows.get(c.account);
           if (!r) {
             r = {account: c.account, name: nameOf(c.account), me: c.account === meAccount, cast: 0, hit: 0, saved: 0, perCast: "", casts: []};
@@ -387,7 +419,7 @@
       for (const h of handRes) if (inView(h.t)) counts.set(h.account, (counts.get(h.account) || 0) + 1);
       const hand = [...counts].map(([account, count]) => ({account, name: nameOf(account), me: account === meAccount, count}))
         .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
-      return {groups, downed: downedRows(inView, groups, hand), hand};
+      return {groups, downed: downedRows(inView, groups, hand), hand, past: looking, missing: false};
     }
 
     const knownHealer = account => account === meAccount || sharers.has(account) || healFull.has(account);
@@ -407,8 +439,9 @@
     }
 
     // Whether a fight is going on. Other players' rows wait until it ends (AxiDPS tenets: no one
-    // else's cooldowns during a fight, and a cast list would give them away).
-    const fighting = () => fightActive;
+    // else's cooldowns during a fight, and a cast list would give them away) or goes quiet.
+    const fighting = local => squadLive === null ? recording
+      : squadLive || (recording && local - squadAt < CALM_MS);
 
     return {push, squad, fight, reset, view, fighting};
   }

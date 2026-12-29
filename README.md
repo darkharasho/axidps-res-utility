@@ -18,7 +18,8 @@ One window, **Res Utility**, grouped by skill under its icon, one row per squad 
 | **Saved/cast** | Saved divided by Cast. Rows are sorted by it. |
 
 Your own row reads **You** and is highlighted. During a fight only your own row shows; everyone
-else's rows and casts appear when the fight ends. Res skills have long recharges, so a live list
+else's rows and casts appear when the fight ends, or once your squad has been out of the fighting
+for about 15 seconds. Res skills have long recharges, so a live list
 of who cast when would amount to their cooldowns, which the [AxiDPS
 tenets](https://github.com/darkharasho/axidps/blob/main/docs/tenets.md) keep out of a fight. Click a row to list its casts: when each one went
 out, who it hit and who it saved. Click again to fold it. Players who cast none of the three
@@ -37,10 +38,13 @@ Under the res skills, two more sections:
 In **Fight** view, Downed healing and Hand res keep counting after the fight ends, until the next
 one starts, since squads pick up their dead once the fighting stops.
 
+Pick an older fight in the **Fights** window and Fight view shows that fight's numbers, a few
+seconds later. Fights from before AxiDPS started, or before you pressed **Reset**, have none.
+
 ### Settings
 
 In the plugin's cog in the hub:
-- **Show:** **Fight** (the current or last fight) or **Session** (since AxiDPS started, or since
+- **Show:** **Fight** (the current or last fight, or the one picked in the Fights window) or **Session** (since AxiDPS started, or since
   you last reset). In Session view, **Reset** under the table clears the totals after you confirm.
 
 The window keeps counting while it is closed, so Session totals are there when you open it.

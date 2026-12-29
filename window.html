@@ -57,13 +57,14 @@
 
   function render() {
     if (!ok) return;
-    const v = T.view(Date.now(), mode());
+    const now = Date.now(), v = T.view(now, mode());
     // During a fight only your own row shows; everyone else's waits until it ends.
     // The note only when it hides someone: with nothing cast at all the window says so, fight or
     // not, so it doesn't swap lines (and height) as the fight starts and ends.
     // Downed healing shows live for everyone, but an unknown ("—") row only says someone is in
     // the window (cast a res skill), so other people's wait like the rest.
-    const fighting = T.fighting();
+    // An older fight picked in the Fights window is over, so everyone in it shows.
+    const fighting = !v.past && T.fighting(now);
     const hidden = fighting && (v.groups.some(g => g.rows.some(r => !r.me)) || v.hand.some(r => !r.me));
     if (fighting) {
       v.groups = v.groups.map(g => ({...g, rows: g.rows.filter(r => r.me)})).filter(g => g.rows.length);
@@ -74,7 +75,7 @@
     setStatus(mode() === "session" ? "Session" : "");
     if (!v.groups.length && !v.downed.length && !v.hand.length) {
       confirming = false;
-      set(note || `<p class="empty">No res skills cast yet.</p>`);
+      set(note || `<p class="empty">${v.missing ? "No res numbers for this fight." : v.past ? "No res skills cast in this fight." : "No res skills cast yet."}</p>`);
       return;
     }
     let html = !v.groups.length ? "" : `<div class="r hd"><span class="n">Res skill</span><span class="v">Cast</span><span class="v">Hit</span>` +

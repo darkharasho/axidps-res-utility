@@ -249,3 +249,36 @@ test("a_picked_fight_shows_everyone_and_says_when_it_has_nothing", () => {
   p.emit("fight", {...feed, fights: [{id: 1, end: -60000, duration_ms: 1000}]});
   assert.ok(p.out.innerHTML.includes("No res numbers for this fight."), p.out.innerHTML);
 });
+
+// `n` squad mates each revive one ally by hand, and I do last (fewest): Hand res has n + 1 rows.
+function crowd(n) {
+  const p = load({show: "Session"}), ag = {...AG}, events = [];
+  let seq = 0, t = 1000;
+  const res = src => events.push({seq: ++seq, t: t += 1000, type: "state", src: 2, dst: 0, state: "down"},
+    {seq: ++seq, t: t += 500, type: "cast", src, dst: 2, skill: 1066}, {seq: ++seq, t: t += 500, type: "state", src: 2, dst: 0, state: "up"});
+  for (let i = 0; i < n; i++) { ag[10 + i] = {kind: "squad", name: "P" + i, account: `:P.${i}`}; res(10 + i); res(10 + i); }
+  res(1);
+  p.start();
+  p.emit("squad", SQ(false));
+  p.emit("combat", {agents: ag, skills: {}, missed: 0, events});
+  return p;
+}
+const handRows = p => p.out.innerHTML.split("Hand res")[1].match(/class="r two( me)?"/g).length;
+
+test("a_long_list_shows_the_top_five_and_you", () => {
+  const p = crowd(12);
+  assert.strictEqual(handRows(p), 6);
+  assert.ok(p.out.innerHTML.includes('You<span class="rk">#13</span>'), p.out.innerHTML);
+  assert.ok(p.out.innerHTML.includes(">7 more<"), p.out.innerHTML);
+  p.press({list: "hand"});
+  assert.strictEqual(handRows(p), 13);
+  assert.ok(p.out.innerHTML.includes(">Show fewer<") && !p.out.innerHTML.includes("#13"), p.out.innerHTML);
+  p.press({list: "hand"});
+  assert.strictEqual(handRows(p), 6);
+});
+
+test("a_list_one_over_the_top_is_not_folded", () => {
+  const p = crowd(5);
+  assert.strictEqual(handRows(p), 6);
+  assert.ok(!p.out.innerHTML.includes(" more<") && !p.out.innerHTML.includes("#6"), p.out.innerHTML);
+});

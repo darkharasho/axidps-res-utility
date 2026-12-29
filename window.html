@@ -10,6 +10,11 @@
   .r .v { font-variant-numeric: tabular-nums; text-align: right; }
   .r.two { grid-template-columns: minmax(0, 1fr) 58px; }
   .r.two.me .n { color: var(--title); font-weight: 600; }
+  .r .rk { color: var(--dim); font-weight: 400; margin-left: 5px; }
+  /* An unfolded list scrolls; the half row at the bottom says there is more. */
+  .list { max-height: calc((var(--rh) - 4px) * 11.5); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+  .more { color: var(--dim); cursor: pointer; }
+  .more:hover { background: var(--raise); color: var(--text); }
   .r .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .hd { color: var(--dim); font-size: .9em; }
   .hd .v { color: var(--dim); }
@@ -37,11 +42,20 @@
   const T = window.resTally.create();
   const esc = s => axidps.esc(String(s ?? ""));
   const open = new Set();          // rows ("skill|account") whose cast list is shown
+  const full = new Set();          // long lists ("downed", "hand") shown whole
+  const TOP = 5;                   // rows a long list shows before "N more", plus your own
   let settings = {}, ok = false, confirming = false;
 
   const mode = () => settings.show === "Session" ? "session" : "fight";
   const out = document.getElementById("out");
-  const set = html => { if (out._html !== html) { out._html = html; out.innerHTML = html; } };
+  // Redraws when something changed, keeping how far each unfolded list is scrolled.
+  function set(html) {
+    if (out._html === html) return;
+    const tops = new Map([...out.querySelectorAll("[data-scroll]")].map(el => [el.dataset.scroll, el.scrollTop]));
+    out._html = html;
+    out.innerHTML = html;
+    for (const el of out.querySelectorAll("[data-scroll]")) el.scrollTop = tops.get(el.dataset.scroll) || 0;
+  }
 
   function castLine(c) {
     const hit = c.hit.length ? "Hit: " + c.hit.map(esc).join(", ") + (c.saved.length ? `<span class="sv">Saved: ${c.saved.map(esc).join(", ")}</span>` : "") : "No one hit";
@@ -90,16 +104,23 @@
         if (isOpen) html += `<div class="cs">` + r.casts.map(castLine).join("") + `</div>`;
       }
     }
-    const two = (r, value, title) => `<div class="r two${r.me ? " me" : ""}"><span class="n">${esc(r.me ? "You" : r.name)}</span>` +
+    const two = (r, value, title, rank) => `<div class="r two${r.me ? " me" : ""}"><span class="n">${esc(r.me ? "You" : r.name)}` +
+      `${rank ? `<span class="rk">#${rank}</span>` : ""}</span>` +
       `<span class="v"${title ? ` title="${esc(title)}"` : ""}>${esc(value)}</span></div>`;
-    if (v.downed.length) {
-      html += `<div class="g">Downed healing</div>`;
-      for (const r of v.downed) html += r.healing == null ? two(r, "—", "Doesn't share heals") : two(r, axidps.fmt(r.healing));
-    }
-    if (v.hand.length) {
-      html += `<div class="g">Hand res</div>`;
-      for (const r of v.hand) html += two(r, r.count);
-    }
+    // A squad's worth of rows is too long: the top few and yours (with your place), the rest on a
+    // click. One row over isn't worth folding.
+    const list = (key, title, rows, line) => {
+      if (!rows.length) return;
+      html += `<div class="g">${title}</div>`;
+      const all = full.has(key), folds = rows.length > TOP + 1;
+      const shown = rows.map((r, i) => ({r, i})).filter(({r, i}) => all || !folds || i < TOP || r.me);
+      const lines = shown.map(({r, i}) => line(r, i >= TOP && !all && folds && r.me ? i + 1 : 0)).join("");
+      html += all && folds ? `<div class="list" data-scroll="${key}">${lines}</div>` : lines;
+      if (folds) html += `<div class="r two more" data-list="${key}"><span class="n">${all ? "Show fewer" : `${rows.length - shown.length} more`}</span></div>`;
+    };
+    list("downed", "Downed healing", v.downed, (r, rank) => r.healing == null
+      ? two(r, "—", "Doesn't share heals") : two(r, axidps.fmt(r.healing), "", rank));
+    list("hand", "Hand res", v.hand, (r, rank) => two(r, r.count, "", rank));
     set(html + note + footer());
   }
 
@@ -112,10 +133,11 @@
   // release would lose a click.
   out.addEventListener("mousedown", e => {
     if (e.button !== 0) return;
-    const t = e.target.closest("[data-row], [data-act]");
+    const t = e.target.closest("[data-row], [data-list], [data-act]");
     if (!t) return;
     const d = t.dataset;
     if (d.row) { if (open.has(d.row)) open.delete(d.row); else open.add(d.row); }
+    else if (d.list) { if (full.has(d.list)) full.delete(d.list); else full.add(d.list); }
     else if (d.act === "reset") confirming = true;
     else if (d.act === "cancel") confirming = false;
     else if (d.act === "confirm") { confirming = false; open.clear(); T.reset(); }
